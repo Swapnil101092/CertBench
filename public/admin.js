@@ -157,7 +157,7 @@ function renderApp(){
 function navigate(view){
   return guard((function(){
     if(view === 'overview') return api('/overview').then(function(d){ S.overview = d; S.view = 'overview'; renderApp(); });
-    if(view === 'exams') return api('/exams').then(function(d){ S.exams = d.exams; S.allFree = !!d.allFree; S.view = 'exams'; renderApp(); });
+    if(view === 'exams') return api('/exams').then(function(d){ S.exams = d.exams; S.allFree = !!d.allFree; S.allSetsOpen = !!d.allSetsOpen; S.view = 'exams'; renderApp(); });
     if(view === 'settings') return Promise.all([api('/settings'), api('/photos')]).then(function(r){ S.settings = r[0].settings; S.photos = r[1]; S.view = 'settings'; renderApp(); });
     if(view === 'exam-new'){ S.view = 'exam-new'; renderApp(); return Promise.resolve(); }
     if(view === 'users') return loadUsers(1).then(function(){ S.view = 'users'; renderApp(); });
@@ -242,6 +242,23 @@ function viewExams(){
       ? 'On: every certificate is free for students right now, and checkout is skipped. The prices below are kept and come back when you turn this off.'
       : 'Off: students pay each certificate\'s price below. Turn on to make every certificate free without changing those prices.'])
   ]));
+  // "Open all practice sets for every exam": one switch instead of ticking each certificate.
+  var setsBox = el('input', { type: 'checkbox', checked: S.allSetsOpen });
+  setsBox.addEventListener('change', function(){
+    var on = setsBox.checked;
+    setsBox.disabled = true;
+    api('/settings', { method: 'PUT', body: { allSetsOpen: on } }).then(function(d){
+      S.allSetsOpen = !!d.settings.allSetsOpen; S.settings = d.settings;
+      toast(S.allSetsOpen ? 'Every practice set of every certificate is now open.' : 'Sets unlock in order again, except on certificates you opened yourself.', 'ok');
+      renderApp();
+    }).catch(function(e){ setsBox.checked = !on; setsBox.disabled = false; return guard(Promise.reject(e)); });
+  });
+  wrap.appendChild(el('div', { class: 'adm-card' }, [
+    el('label', { class: 'adm-check' }, [setsBox, el('b', {}, [' Open all practice sets for every certificate'])]),
+    el('p', { class: 'adm-hint' }, [S.allSetsOpen
+      ? 'On: people can take any practice set of any certificate in any order, without passing the one before.'
+      : 'Off: Set 2 unlocks after passing Set 1, and so on, unless a certificate has "Open all practice sets" ticked.'])
+  ]));
   // Search by name, slug or badge. Kept in S so it's still there after Manage → back.
   var search = el('input', { class: 'adm-input adm-search', type: 'search', placeholder: 'Search certificates', 'aria-label': 'Search certificates', value: S.examQuery });
   var count = el('span', { class: 'adm-hint' });
@@ -256,7 +273,7 @@ function viewExams(){
     if(!rows.length) tbody.appendChild(el('tr', {}, [ el('td', { colspan: '7', class: 'adm-empty' }, ['No certificates match “' + S.examQuery.trim() + '”.']) ]));
     rows.forEach(function(e){
       tbody.appendChild(el('tr', {}, [
-        el('td', {}, [ el('div', { class: 'adm-name-cell' }, [ badge(e), el('div', {}, [ el('div', { class: 'adm-strong' }, [e.name]), el('div', { class: 'adm-hint' }, ['/' + e.slug + ' · for ' + (e.audience === 'student' ? 'Students' : 'IT Professionals') + (e.setsUnlocked ? ' · all sets open' : '')]) ]) ]) ]),
+        el('td', {}, [ el('div', { class: 'adm-name-cell' }, [ badge(e), el('div', {}, [ el('div', { class: 'adm-strong' }, [e.name]), el('div', { class: 'adm-hint' }, ['/' + e.slug + ' · for ' + (e.audience === 'student' ? 'Students' : 'IT Professionals') + (e.setsUnlocked && !S.allSetsOpen ? ' · all sets open' : '')]) ]) ]) ]),
         el('td', {}, [ S.allFree && e.priceInr > 0 ? el('span', {}, [ el('s', {}, [rupees(e.priceInr)]), ' Free' ]) : rupees(e.priceInr) ]),
         el('td', {}, [e.durationMinutes + ' min · ' + e.passPct + '%']),
         el('td', {}, [ el('span', { class: 'adm-mono' }, [e.setCounts.join(' / ')]), ' (' + e.totalQuestions + ' total)' ]),
@@ -338,7 +355,9 @@ function examFormFields(exam, creating){
     field('audience', 'Who is it for?', inputs.audience, 'Students and IT Professionals each see only their own certificates. Admins see all of them.'),
     el('div', { class: 'adm-field' }, [
       el('label', { class: 'adm-check' }, [inputs.setsUnlocked, ' Open all practice sets from the start']),
-      el('div', { class: 'adm-hint' }, ['Off: Set 2 unlocks after passing Set 1, and so on. On: people can take any set in any order.']),
+      el('div', { class: 'adm-hint' }, [S.allSetsOpen
+        ? 'All sets are open for every certificate right now (switch on the Certificates page). This box only matters if you turn that off.'
+        : 'Off: Set 2 unlocks after passing Set 1, and so on. On: people can take any set in any order.']),
       el('div', { class: 'adm-err', 'data-for': 'setsUnlocked' })
     ]),
     sections.node
