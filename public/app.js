@@ -1445,6 +1445,7 @@ async function finishSignIn(data){
   state.loginError = ''; state.loginNotice = '';
   await loadExams();
   state.screen = 'select';
+  if(await openPendingSharedExam()) return;
   render();
 }
 
@@ -2640,6 +2641,88 @@ async function submitExam(){
   }
 }
 
+// ---- "Share your score": WhatsApp, LinkedIn, X, copy link, and the phone's own share sheet ----
+// The link opens /exam/<slug>, which the server sends with a link preview naming the exam.
+function shareScoreText(r){
+  const score = r.marking ? `${fmtMarks(r.marks)}/${r.maxMarks} marks` : `${r.scorePct}% (${r.correctCount}/${r.total})`;
+  return `I scored ${score} on the free ${r.examName} mock test on CertBench${r.passed ? ' and passed!' : '.'} Try it free:`;
+}
+function shareExamUrl(slug){
+  let origin = '';
+  try{ origin = window.location.origin; }catch(e){}
+  return origin + '/exam/' + encodeURIComponent(slug);
+}
+async function copyText(text){
+  try{
+    if(navigator.clipboard && navigator.clipboard.writeText){ await navigator.clipboard.writeText(text); return true; }
+  }catch(e){}
+  // Fallback for browsers without the clipboard API (or without permission).
+  try{
+    const ta = el('textarea',{readonly:'', style:'position:fixed;top:-1000px;opacity:0'});
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy'); ta.remove(); return ok;
+  }catch(e){ return false; }
+}
+const SHARE_ICONS = {
+  share: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
+  whatsapp: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.8 11.9 11.9 0 0 0 4.6 4c1.7.7 2.4.8 3.2.7.5-.1 1.5-.6 1.8-1.2.2-.6.2-1.1.1-1.2l-.5-.2z"/></svg>',
+  linkedin: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M4.98 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM3 9.5h4V21H3zM9.5 9.5h3.8v1.6h.1c.5-1 1.8-2 3.8-2 4 0 4.8 2.6 4.8 6V21h-4v-5.2c0-1.2 0-2.9-1.8-2.9s-2 1.4-2 2.8V21h-4z"/></svg>',
+  x: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M17.8 3h3.1l-6.8 7.8 8 10.2h-6.3l-4.9-6.4L5.3 21H2.2l7.3-8.3L1.8 3h6.4l4.4 5.9zm-1.1 16.2h1.7L7.4 4.7H5.6z"/></svg>',
+  link: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>'
+};
+function renderShareScore(r, slug){
+  const text = shareScoreText(r);
+  const url = shareExamUrl(slug);
+  const full = text + ' ' + url;
+  const note = el('p',{class:'share-note', role:'status', 'aria-live':'polite'});
+  let noteTimer = null;
+  function say(msg){
+    note.textContent = msg;
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(()=>{ note.textContent = ''; }, 4000);
+  }
+  function linkBtn(cls, label, ic, href, onClick){
+    const a = el('a',{class:'share-btn ' + cls, href, target:'_blank', rel:'noopener noreferrer', 'aria-label':'Share on ' + label},[
+      el('span',{class:'share-ic', html: ic}), label
+    ]);
+    if(onClick) a.addEventListener('click', onClick);
+    return a;
+  }
+  const buttons = el('div',{class:'share-buttons'});
+  // Phones (and some computers) have a built-in share sheet: offer it first.
+  if(navigator.share){
+    const native = el('button',{class:'share-btn share-native', type:'button'},[ el('span',{class:'share-ic', html: SHARE_ICONS.share}), 'Share…' ]);
+    native.addEventListener('click', async ()=>{
+      try{ await navigator.share({ title: 'My ' + r.examName + ' mock test score', text, url }); }
+      catch(e){ /* closed the share sheet: nothing to do */ }
+    });
+    buttons.appendChild(native);
+  }
+  buttons.appendChild(linkBtn('share-whatsapp', 'WhatsApp', SHARE_ICONS.whatsapp,
+    'https://wa.me/?text=' + encodeURIComponent(full)));
+  // LinkedIn only takes a link, so copy the message too, ready to paste into the post.
+  buttons.appendChild(linkBtn('share-linkedin', 'LinkedIn', SHARE_ICONS.linkedin,
+    'https://www.linkedin.com/sharing/share-offsite/?url=' + encodeURIComponent(url),
+    ()=>{ copyText(full).then(ok => { if(ok) say('Message copied. Paste it into your LinkedIn post.'); }); }));
+  buttons.appendChild(linkBtn('share-x', 'X', SHARE_ICONS.x,
+    'https://x.com/intent/post?text=' + encodeURIComponent(text) + '&url=' + encodeURIComponent(url)));
+  const copy = el('button',{class:'share-btn share-copy', type:'button'},[ el('span',{class:'share-ic', html: SHARE_ICONS.link}), 'Copy link' ]);
+  copy.addEventListener('click', async ()=>{
+    say(await copyText(full) ? 'Copied! Paste it anywhere to share.' : 'Could not copy. Select the link above instead.');
+  });
+  buttons.appendChild(copy);
+
+  return el('div',{class:'share-score'},[
+    el('div',{class:'share-head'},[
+      el('h3',{},['Share your score']),
+      el('p',{},[r.passed ? 'Nice work! Let your friends know and challenge them to beat it.' : 'Challenge your friends to try the same free mock test.'])
+    ]),
+    el('p',{class:'share-preview'},[text + ' ', el('span',{class:'share-url'},[url])]),
+    buttons,
+    note
+  ]);
+}
+
 function renderResults(){
   const r = state.results;
   const total = r.total, correctCount = r.correctCount, pct = r.scorePct, pass = r.passed;
@@ -2686,6 +2769,7 @@ function renderResults(){
     ])
   ]);
   wrap.appendChild(el('div',{class:'score-panel ' + (pass ? 'is-pass' : 'is-fail')},[ring, info]));
+  if(state.examMeta && state.examMeta.slug) wrap.appendChild(renderShareScore(r, state.examMeta.slug));
   if(r.sections && r.sections.length){
     wrap.appendChild(el('div',{class:'section-scores'}, r.sections.map(sc => {
       const withMarks = sc.marks !== undefined && sc.marks !== null;
@@ -2835,6 +2919,53 @@ function registerServiceWorker(){
 
 // Which logged-out screen to open first: the sign-in / sign-up links on the
 // landing page open the site in a new tab at /#login or /#register.
+// A shared score link opens /exam/<slug>. Remember the exam so that after signing in (or right away,
+// if already signed in) the visitor lands on that exam's practice sets.
+// It's kept in localStorage for a day because the landing page's sign-up links open a new tab.
+const SHARED_EXAM_KEY = 'certbench-shared-exam';
+function sharedExamSlugFromUrl(){
+  let slug = null;
+  try{
+    const m = /^\/exam\/([a-z0-9-]{1,80})\/?$/i.exec(window.location.pathname || '');
+    if(m){
+      slug = m[1].toLowerCase();
+      safeSetLS(SHARED_EXAM_KEY, JSON.stringify({ slug, at: Date.now() }));
+      window.history.replaceState(null, '', '/');
+    }
+  }catch(e){}
+  if(slug) return slug;
+  try{
+    const saved = JSON.parse(safeGetLS(SHARED_EXAM_KEY) || 'null');
+    if(saved && saved.slug && Date.now() - saved.at < 24*60*60*1000) return saved.slug;
+  }catch(e){}
+  safeRemoveLS(SHARED_EXAM_KEY);
+  return null;
+}
+// Signed in: open the remembered exam's practice sets. Returns true when it took over the screen.
+async function openPendingSharedExam(){
+  const slug = state.pendingExamSlug;
+  if(!slug) return false;
+  state.pendingExamSlug = null;
+  safeRemoveLS(SHARED_EXAM_KEY);
+  if(!(state.exams || []).some(e => e.slug === slug)) return false;   // not one this account can see
+  await loadSets(slug);
+  return state.screen === 'sets';
+}
+// Signed out: show that exam on the landing page (its audience, found by search) and scroll to it.
+// The audience choice is saved, so the sign-up form pre-selects the matching account type.
+function showPendingSharedExamOnLanding(){
+  const slug = state.pendingExamSlug;
+  if(!slug || state.screen !== 'landing' || !state.landingExams) return;
+  const exam = state.landingExams.find(e => e.slug === slug);
+  if(!exam) return;
+  const aud = exam.audience === 'student' ? 'student' : 'professional';
+  state.landingAudience = aud;
+  safeSetLS('certbench-audience', aud);
+  if(aud === 'professional'){ state.landingQuery = exam.name; state.landingCat = 'all'; }
+  render();
+  setTimeout(()=> scrollToId(aud === 'student' ? 'jee' : 'exams'), 50);
+}
+
 function initialLoggedOutScreen(){
   let hash = '';
   try{ hash = (window.location.hash || '').replace('#','').toLowerCase(); }catch(e){}
@@ -2846,6 +2977,7 @@ function initialLoggedOutScreen(){
 
 async function boot(){
   registerServiceWorker();
+  state.pendingExamSlug = sharedExamSlugFromUrl();   // also resets the address to /
   const loggedOutScreen = initialLoggedOutScreen(); // also clears the URL hash
   const saved = safeGetLS('certbench-token');
   if(saved){
@@ -2856,6 +2988,7 @@ async function boot(){
       loadCart();
       await loadExams();
       state.screen = 'select';
+      if(await openPendingSharedExam()) return;
     }catch(e){
       safeRemoveLS('certbench-token');
       state.token = null;
@@ -2865,7 +2998,9 @@ async function boot(){
     state.screen = loggedOutScreen;
   }
   render();
-  if(state.screen === 'landing' || state.screen === 'login' || state.screen === 'register') loadLandingExams();
+  if(state.screen === 'landing' || state.screen === 'login' || state.screen === 'register'){
+    loadLandingExams().then(showPendingSharedExamOnLanding).catch(()=>{});
+  }
 }
 
 boot();

@@ -11,6 +11,7 @@ const adminRoutes = require('./src/routes/admin');
 const settingsRoutes = require('./src/routes/settings');
 const reviewRoutes = require('./src/routes/reviews');
 const visitRoutes = require('./src/routes/visits');
+const Share = require('./src/share');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -79,14 +80,24 @@ app.use('/api/visits', visitRoutes);
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 
-// Serve the frontend
-app.use(express.static(path.join(__dirname, 'public')));
+// Serve the frontend. The home page and shared exam links (/exam/<slug>) are sent with link-preview
+// tags filled in, so WhatsApp, LinkedIn and X show a proper card.
+function sendIndex(req, res, exam){
+  res.type('html').set('Cache-Control', 'no-cache').send(Share.renderIndex(req, exam));
+}
+app.get(['/', '/index.html'], (req, res) => sendIndex(req, res, null));
+app.get('/exam/:slug', (req, res) => {
+  const exam = Share.findExam(req.params.slug);
+  if(!exam) return res.redirect(302, '/');
+  sendIndex(req, res, exam);
+});
+app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 // The admin panel is its own page (public/admin.html). The page itself is just a shell:
 // everything it shows comes from /api/admin, which requires an admin login.
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
 app.get('*', (req, res, next) => {
   if(req.path.startsWith('/api/')) return next();
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  sendIndex(req, res, null);
 });
 
 // Central error handler — avoid leaking stack traces to clients.

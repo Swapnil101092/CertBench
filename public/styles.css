@@ -981,3 +981,26 @@ footer.app-foot{ text-align:center; padding:1.75rem 1.5rem; color:var(--text-fai
 .audience-opt:hover{ color:var(--text); }
 .audience-opt.on{ background:var(--accent); color:#fff; }
 @media (max-width:560px){ .audience-switch{ border-radius:16px; } .audience-switch-label{ width:100%; text-align:center; padding:.2rem 0; } }
+
+/* ---- "Share your score" card on the results page ---- */
+.share-score{ margin:0 0 1.75rem; padding:1.25rem 1.4rem; border:1px solid var(--panel-border); border-radius:18px; background:var(--panel); }
+.share-head h3{ margin:0 0 .25rem; font-size:1.05rem; }
+.share-head p{ margin:0; color:var(--text-dim); font-size:.9rem; }
+.share-preview{ margin:.9rem 0 1rem; padding:.7rem .85rem; border-radius:10px; background:var(--chip-bg); color:var(--text-dim); font-size:.88rem; line-height:1.45; word-break:break-word; }
+.share-url{ color:var(--accent); }
+.share-buttons{ display:flex; flex-wrap:wrap; gap:.6rem; }
+.share-btn{ display:inline-flex; align-items:center; gap:.5rem; padding:.6rem 1rem; border-radius:999px; border:1px solid var(--panel-border);
+  background:var(--panel-2); color:var(--text); font:inherit; font-size:.9rem; font-weight:600; text-decoration:none; cursor:pointer;
+  transition:transform .15s ease, border-color .15s ease, background .15s ease; }
+.share-btn:hover{ transform:translateY(-1px); border-color:var(--accent); }
+.share-btn:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
+.share-ic{ display:inline-flex; }
+.share-native{ background:var(--accent-gradient); color:var(--on-accent); border-color:transparent; }
+.share-whatsapp .share-ic{ color:#25d366; }
+.share-linkedin .share-ic{ color:#0a66c2; }
+.share-copy .share-ic{ color:var(--accent); }
+.share-note{ margin:.7rem 0 0; font-size:.85rem; color:var(--success); }
+@media (max-width:520px){
+  .share-btn{ flex:1 1 calc(50% - .3rem); justify-content:center; }
+}
+.share-note:empty{ display:none; }
