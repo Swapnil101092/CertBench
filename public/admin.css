@@ -170,3 +170,4 @@ textarea.adm-input{ resize:vertical; line-height:1.5; }
 .adm-dimmed{ opacity:.5; }
 .adm-field label.adm-check{ display:flex; font-weight:500; margin:.45rem 0 0; }
 .adm-type-filter{ width:auto; min-width:150px; }
+.adm-allfree-on{ border-color:#22c9a3; box-shadow:0 0 0 1px #22c9a3 inset; }

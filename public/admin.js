@@ -157,7 +157,7 @@ function renderApp(){
 function navigate(view){
   return guard((function(){
     if(view === 'overview') return api('/overview').then(function(d){ S.overview = d; S.view = 'overview'; renderApp(); });
-    if(view === 'exams') return api('/exams').then(function(d){ S.exams = d.exams; S.view = 'exams'; renderApp(); });
+    if(view === 'exams') return api('/exams').then(function(d){ S.exams = d.exams; S.allFree = !!d.allFree; S.view = 'exams'; renderApp(); });
     if(view === 'settings') return Promise.all([api('/settings'), api('/photos')]).then(function(r){ S.settings = r[0].settings; S.photos = r[1]; S.view = 'settings'; renderApp(); });
     if(view === 'exam-new'){ S.view = 'exam-new'; renderApp(); return Promise.resolve(); }
     if(view === 'users') return loadUsers(1).then(function(){ S.view = 'users'; renderApp(); });
@@ -224,6 +224,24 @@ function viewExams(){
     el('h1', { class: 'adm-h1' }, ['Certificates']),
     el('button', { class: 'btn btn-primary', type: 'button', onclick: function(){ navigate('exam-new'); } }, ['+ Add certificate'])
   ]));
+  // "Make all certificates free": one switch for every exam. Saved prices are kept and come back
+  // when it's turned off.
+  var freeBox = el('input', { type: 'checkbox', checked: S.allFree });
+  freeBox.addEventListener('change', function(){
+    var on = freeBox.checked;
+    freeBox.disabled = true;
+    api('/settings', { method: 'PUT', body: { allFree: on } }).then(function(d){
+      S.allFree = !!d.settings.allFree; S.settings = d.settings;
+      toast(S.allFree ? 'All certificates are now free on the website.' : 'Prices are back on. Each certificate uses its saved price.', 'ok');
+      renderApp();
+    }).catch(function(e){ freeBox.checked = !on; freeBox.disabled = false; return guard(Promise.reject(e)); });
+  });
+  wrap.appendChild(el('div', { class: 'adm-card' + (S.allFree ? ' adm-allfree-on' : '') }, [
+    el('label', { class: 'adm-check' }, [freeBox, el('b', {}, [' Make all certificates free'])]),
+    el('p', { class: 'adm-hint' }, [S.allFree
+      ? 'On: every certificate is free for students right now, and checkout is skipped. The prices below are kept and come back when you turn this off.'
+      : 'Off: students pay each certificate\'s price below. Turn on to make every certificate free without changing those prices.'])
+  ]));
   // Search by name, slug or badge. Kept in S so it's still there after Manage → back.
   var search = el('input', { class: 'adm-input adm-search', type: 'search', placeholder: 'Search certificates', 'aria-label': 'Search certificates', value: S.examQuery });
   var count = el('span', { class: 'adm-hint' });
@@ -239,7 +257,7 @@ function viewExams(){
     rows.forEach(function(e){
       tbody.appendChild(el('tr', {}, [
         el('td', {}, [ el('div', { class: 'adm-name-cell' }, [ badge(e), el('div', {}, [ el('div', { class: 'adm-strong' }, [e.name]), el('div', { class: 'adm-hint' }, ['/' + e.slug + ' · for ' + (e.audience === 'student' ? 'Students' : 'IT Professionals') + (e.setsUnlocked ? ' · all sets open' : '')]) ]) ]) ]),
-        el('td', {}, [rupees(e.priceInr)]),
+        el('td', {}, [ S.allFree && e.priceInr > 0 ? el('span', {}, [ el('s', {}, [rupees(e.priceInr)]), ' Free' ]) : rupees(e.priceInr) ]),
         el('td', {}, [e.durationMinutes + ' min · ' + e.passPct + '%']),
         el('td', {}, [ el('span', { class: 'adm-mono' }, [e.setCounts.join(' / ')]), ' (' + e.totalQuestions + ' total)' ]),
         el('td', {}, [statusPill(e)]),

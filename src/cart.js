@@ -4,6 +4,7 @@
 // revenue figures work unchanged.
 const db = require('./db');
 const Audience = require('./audience');
+const Settings = require('./settings');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS cart_orders (
@@ -45,7 +46,7 @@ function plan(userId, slugs){
     if(isOwned.get(userId, exam.id)){ out.owned.push(exam); continue; }
     // Meant for the other account type (Students vs IT Professionals): treated as not available.
     if(!Audience.allowed(exam, userId, viewer)){ out.unknown.push(slug); continue; }
-    if(!(exam.price_inr_paise > 0)){ out.free.push(exam); continue; }
+    if(!(Settings.pricePaise(exam) > 0)){ out.free.push(exam); continue; }
     out.toBuy.push(exam);
     out.totalPaise += exam.price_inr_paise;
   }

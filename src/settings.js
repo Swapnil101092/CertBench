@@ -21,7 +21,8 @@ const DEFAULTS = {
   contact_intro: 'Questions about an exam, a payment or your account? Reach out and we will get back to you.',
   contact_address: 'F 710, Ayaan Society, Wagholi, Pune',
   contact_phone: '+91 8421603458',
-  contact_email: 'swapneeljain@gmail.com'
+  contact_email: 'swapneeljain@gmail.com',
+  all_free: '0'                      // 1 = every certificate is free; each exam keeps its saved price
 };
 
 const EMAIL_RE = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
@@ -53,6 +54,7 @@ function getForAdmin(){
     contactAddress: r.contact_address,
     contactPhone: r.contact_phone,
     contactEmail: r.contact_email,
+    allFree: r.all_free === '1',
     defaults: { aboutText: DEFAULT_ABOUT }
   };
 }
@@ -85,6 +87,10 @@ function validate(input){
   if('promoEnabled' in input){
     if(typeof input.promoEnabled !== 'boolean') errors.promoEnabled = 'Must be on or off.';
     else clean.promo_enabled = input.promoEnabled ? '1' : '0';
+  }
+  if('allFree' in input){
+    if(typeof input.allFree !== 'boolean') errors.allFree = 'Must be on or off.';
+    else clean.all_free = input.allFree ? '1' : '0';
   }
   if('visitorCounterEnabled' in input){
     if(typeof input.visitorCounterEnabled !== 'boolean') errors.visitorCounterEnabled = 'Must be on or off.';
@@ -142,4 +148,15 @@ function save(clean){
   db.transaction(() => { for(const [k, v] of Object.entries(clean)) up.run(k, v); })();
 }
 
-module.exports = { getForAdmin, getPublic, validate, save, DEFAULTS };
+// "Make all certificates free": while on, every exam costs 0 without touching its saved price,
+// so switching it off brings the prices back.
+function allFree(){
+  const row = db.prepare("SELECT value FROM settings WHERE name = 'all_free'").get();
+  return !!row && row.value === '1';
+}
+// The price a student pays right now, in paise.
+function pricePaise(exam){
+  return allFree() ? 0 : exam.price_inr_paise;
+}
+
+module.exports = { allFree, pricePaise, getForAdmin, getPublic, validate, save, DEFAULTS };

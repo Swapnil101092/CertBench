@@ -5,12 +5,13 @@ const { requireAuth, optionalAuth } = require('../auth');
 const Sections = require('../sections');
 const Audience = require('../audience');
 const Marking = require('../marking');
+const Settings = require('../settings');
 
 const router = express.Router();
 const SET_COUNT = 5;
 
 function requiresEnrollment(exam){
-  return exam.price_inr_paise > 0;
+  return Settings.pricePaise(exam) > 0;
 }
 
 function hasPaidEnrollment(userId, examId){
@@ -44,10 +45,12 @@ router.get('/', optionalAuth, (req, res) => {
 
   // Students and IT Professionals each see their own certificates (plus any they've already bought).
   const viewer = Audience.viewerAudience(req.userId);
+  const allFree = Settings.allFree();
   res.json({
     audience: viewer,
     exams: exams.filter(e => !viewer || e.audience === viewer || enrolledSlugs.has(e.slug)).map(e => ({
       ...e,
+      price_inr_paise: allFree ? 0 : e.price_inr_paise,
       sections: Sections.parse(e.sections),
       marking: Marking.parse(e.marking),
       enrolled: enrolledSlugs.has(e.slug)

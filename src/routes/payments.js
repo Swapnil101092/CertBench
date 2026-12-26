@@ -4,6 +4,7 @@ const { requireAuth } = require('../auth');
 const { createOrder, verifySignature, isConfigured } = require('../payments');
 const cart = require('../cart');
 const Audience = require('../audience');
+const Settings = require('../settings');
 
 const router = express.Router();
 
@@ -27,7 +28,10 @@ router.post('/enroll', requireAuth, async (req, res) => {
     return res.json({ alreadyEnrolled: true });
   }
 
-  if(exam.price_inr_paise <= 0){
+  if(Settings.pricePaise(exam) <= 0){
+    // Free only because "Make all certificates free" is on: open it without a lasting enrollment,
+    // so the exam goes back to being paid when the switch is turned off.
+    if(exam.price_inr_paise > 0) return res.json({ free: true });
     // Free exam — enroll instantly, no gateway involved.
     const info = db.prepare(`
       INSERT INTO enrollments (user_id, exam_id, amount_paise, gateway_order_id, status, dev_mode, paid_at)
@@ -109,11 +113,12 @@ router.post('/cart/checkout', requireAuth, async (req, res) => {
   // Free exams: enroll now, no payment.
   const freeSlugs = [];
   for(const exam of p.free){
+    freeSlugs.push(exam.slug);
+    if(exam.price_inr_paise > 0) continue;   // free only while "all certificates free" is on: no lasting enrollment
     db.prepare(`
       INSERT INTO enrollments (user_id, exam_id, amount_paise, gateway_order_id, status, dev_mode, paid_at)
       VALUES (?, ?, 0, ?, 'paid', 1, datetime('now'))
     `).run(req.userId, exam.id, 'free_' + Date.now() + '_' + req.userId + '_' + exam.id);
-    freeSlugs.push(exam.slug);
   }
   const summary = {
     enrolledFree: freeSlugs,
