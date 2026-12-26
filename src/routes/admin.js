@@ -137,7 +137,7 @@ function validateExam(body, creating){
 }
 
 router.get('/exams', (req, res) => {
-  res.json({ exams: describeExams(), allFree: settings.allFree() });
+  res.json({ exams: describeExams(), allFree: settings.allFree(), allSetsOpen: settings.allSetsOpen() });
 });
 
 router.get('/exams/:id', (req, res) => {

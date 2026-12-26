@@ -494,6 +494,9 @@ function heroSubText(){
              : f.jee ? f.entrance + ' practice' : plural(f.it, 'IT certification');
   return 'Timed mock exams for ' + what + ', with ' + tail;
 }
+function setsAllOpen(){
+  return !!(state.siteSettings && state.siteSettings.allSetsOpen);
+}
 function howStepTexts(){
   const f = landingFacts();
   const one = !f.n ? 'Choose the certification you are preparing for.'
@@ -501,7 +504,8 @@ function howStepTexts(){
       + (f.jee && f.it ? ', or practise for ' + f.entrance + (f.entranceFree ? ' for free.' : '.') : '.');
   const qTxt = f.samePerSet && f.perSet ? ' of ' + f.perSet + ' questions' : '';
   const passTxt = f.samePass ? ' with ' + f.passPct + '% or more' : ' (the pass mark is shown on each exam)';
-  const two = 'Every exam has ' + f.setCount + ' practice sets' + qTxt + ' with a countdown timer. Pass a set' + passTxt + ' to unlock the next one.';
+  const two = 'Every exam has ' + f.setCount + ' practice sets' + qTxt + ' with a countdown timer. '
+    + (setsAllOpen() ? 'Take them in any order. Pass mark: ' + (f.samePass ? f.passPct + '% or more.' : 'shown on each exam.') : 'Pass a set' + passTxt + ' to unlock the next one.');
   return { one, two };
 }
 function aboutParagraphs(){
@@ -895,7 +899,7 @@ function renderLanding(){
     el('div',{class:'section-head'},[
       el('span',{class:'eyebrow'},['Certifications']),
       el('h2',{class:'section-title'},['Pick the exam you’re preparing for']),
-      el('p',{class:'section-sub'},['Each track has its own question bank, split into practice sets you unlock one after another. ' + itFacts.text])
+      el('p',{class:'section-sub'},['Each track has its own question bank, split into practice sets' + (setsAllOpen() ? ' you can take in any order. ' : ' you unlock one after another. ') + itFacts.text])
     ])
   ]);
 

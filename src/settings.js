@@ -22,7 +22,8 @@ const DEFAULTS = {
   contact_address: 'F 710, Ayaan Society, Wagholi, Pune',
   contact_phone: '+91 8421603458',
   contact_email: 'swapneeljain@gmail.com',
-  all_free: '0'                      // 1 = every certificate is free; each exam keeps its saved price
+  all_free: '0',                     // 1 = every certificate is free; each exam keeps its saved price
+  all_sets_open: '1'                 // 1 = every practice set of every exam is open from the start
 };
 
 const EMAIL_RE = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
@@ -55,6 +56,7 @@ function getForAdmin(){
     contactPhone: r.contact_phone,
     contactEmail: r.contact_email,
     allFree: r.all_free === '1',
+    allSetsOpen: r.all_sets_open === '1',
     defaults: { aboutText: DEFAULT_ABOUT }
   };
 }
@@ -66,6 +68,7 @@ function getPublic(){
   return {
     promo: { enabled: r.promo_enabled === '1', text: r.promo_text.trim() },
     visitorCounter: { enabled: r.visitor_counter_enabled === '1' },
+    allSetsOpen: r.all_sets_open === '1',
     about: aboutSource.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean),
     aboutPhotos: photos.list().map(p => ({ id: p.id, caption: p.caption, url: p.url })),
     // Hidden details are left out entirely, not just hidden by the page.
@@ -91,6 +94,10 @@ function validate(input){
   if('allFree' in input){
     if(typeof input.allFree !== 'boolean') errors.allFree = 'Must be on or off.';
     else clean.all_free = input.allFree ? '1' : '0';
+  }
+  if('allSetsOpen' in input){
+    if(typeof input.allSetsOpen !== 'boolean') errors.allSetsOpen = 'Must be on or off.';
+    else clean.all_sets_open = input.allSetsOpen ? '1' : '0';
   }
   if('visitorCounterEnabled' in input){
     if(typeof input.visitorCounterEnabled !== 'boolean') errors.visitorCounterEnabled = 'Must be on or off.';
@@ -159,4 +166,14 @@ function pricePaise(exam){
   return allFree() ? 0 : exam.price_inr_paise;
 }
 
-module.exports = { allFree, pricePaise, getForAdmin, getPublic, validate, save, DEFAULTS };
+// "Open all practice sets for every exam": while on (the default), nobody has to pass Set N to
+// start Set N+1 on any exam. Off: each exam's own "Open all practice sets" box decides.
+function allSetsOpen(){
+  const row = db.prepare("SELECT value FROM settings WHERE name = 'all_sets_open'").get();
+  return row ? row.value === '1' : DEFAULTS.all_sets_open === '1';
+}
+function setsOpen(exam){
+  return !!exam.sets_unlocked || allSetsOpen();
+}
+
+module.exports = { allFree, pricePaise, allSetsOpen, setsOpen, getForAdmin, getPublic, validate, save, DEFAULTS };

@@ -21,8 +21,29 @@ async function saveExam(token, exam, change){
   return srv.api(`/admin/exams/${exam.id}`, { method: 'PUT', token, body });
 }
 
-test('sets are locked in order by default, and the admin switch opens them all', async () => {
+const siteSwitch = (token, on) => srv.api('/admin/settings', { method: 'PUT', token, body: { allSetsOpen: on } });
+
+test('all sets of every exam are open by default (site-wide switch)', async () => {
   const adminToken = await admin();
+  const user = (await srv.signUp(validUser({ accountType: 'professional' }))).data.token;
+  const list = (await srv.api('/admin/exams', { token: adminToken })).data;
+  assert.equal(list.allSetsOpen, true);
+  assert.equal((await srv.api('/settings/public')).data.allSetsOpen, true);
+  const exam = list.exams.find(e => e.priceInr === 0 && e.audience === 'professional' && !e.setsUnlocked);
+  const sets = (await srv.api(`/exams/${exam.slug}/sets`, { token: user })).data.sets;
+  assert.deepEqual(sets.map(s => s.locked), [false, false, false, false, false]);
+  assert.equal((await srv.api(`/exams/${exam.slug}/start`, { method: 'POST', token: user, body: { setNumber: 4 } })).status, 200);
+
+  // Only admins can change it, and it must be on or off.
+  assert.equal((await siteSwitch(user, false)).status, 403);
+  assert.equal((await siteSwitch(adminToken, 'no')).status, 400);
+});
+
+test('with the site switch off, sets lock in order and the per-exam switch opens them', async () => {
+  const adminToken = await admin();
+  const off = await siteSwitch(adminToken, false);
+  assert.equal(off.status, 200);
+  assert.equal(off.data.settings.allSetsOpen, false);
   const user = (await srv.signUp(validUser({ accountType: 'professional' }))).data.token;
   const exams = (await srv.api('/admin/exams', { token: adminToken })).data.exams;
   const exam = exams.find(e => e.priceInr === 0 && e.audience === 'professional');
@@ -44,4 +65,14 @@ test('sets are locked in order by default, and the admin switch opens them all',
   assert.equal((await saveExam(adminToken, exam, { setsUnlocked: 'yes' })).status, 400);
   assert.equal((await saveExam(adminToken, exam, { setsUnlocked: false })).data.exam.setsUnlocked, false);
   assert.equal((await srv.api(`/exams/${exam.slug}/start`, { method: 'POST', token: user, body: { setNumber: 3 } })).status, 423);
+});
+
+test('turning the site switch back on reopens every set', async () => {
+  const adminToken = await admin();
+  await siteSwitch(adminToken, false);
+  const user = (await srv.signUp(validUser({ accountType: 'professional' }))).data.token;
+  const exam = (await srv.api('/admin/exams', { token: adminToken })).data.exams.find(e => e.priceInr === 0 && e.audience === 'professional' && !e.setsUnlocked);
+  assert.equal((await srv.api(`/exams/${exam.slug}/start`, { method: 'POST', token: user, body: { setNumber: 2 } })).status, 423);
+  assert.equal((await siteSwitch(adminToken, true)).data.settings.allSetsOpen, true);
+  assert.equal((await srv.api(`/exams/${exam.slug}/start`, { method: 'POST', token: user, body: { setNumber: 2 } })).status, 200);
 });
