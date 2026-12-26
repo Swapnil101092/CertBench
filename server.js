@@ -12,11 +12,13 @@ const settingsRoutes = require('./src/routes/settings');
 const reviewRoutes = require('./src/routes/reviews');
 const visitRoutes = require('./src/routes/visits');
 const Share = require('./src/share');
+const { canonicalRedirect } = require('./src/canonical');
 
 const app = express();
 app.set('trust proxy', 1);
 
 app.disable('x-powered-by');
+app.use(canonicalRedirect());
 
 // Security headers on every response.
 // The CSP allows only this site's own files, plus Razorpay Checkout (its script and payment window).
