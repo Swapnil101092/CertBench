@@ -2,83 +2,47 @@
 
 /* =====================================================================
    CertBench design system
-   Deep ink background, a violet-to-sky accent gradient, soft glass panels.
+   Light only (no dark mode): pale background, a violet-to-sky accent gradient, soft glass panels.
    Token names are shared with admin.css, so keep them stable.
    ===================================================================== */
 :root{
-  --bg:#07080d;
-  --bg-raised:#0d0f17;
-  --panel:#10131c;
-  --panel-2:#151926;
-  --panel-border:rgba(255,255,255,.09);
-  --hairline:rgba(255,255,255,.06);
-  --text:#eef0f6;
-  --text-dim:#a3a9bb;
-  --text-faint:#6e758a;
-  --accent:#8b7dff;
-  --accent-dim:#7565f5;
-  --accent-hover:#a99fff;
-  --accent-soft:rgba(139,125,255,.14);
-  --accent-2:#38bdf8;
-  --accent-gradient:linear-gradient(135deg,#8b7dff 0%,#5b8cff 52%,#38bdf8 100%);
-  --text-gradient:linear-gradient(100deg,#b4a9ff 0%,#7aa2ff 45%,#5fd4ff 100%);
-  --accent-warm:#f5b04a;
-  --warm-soft:rgba(245,176,74,.12);
+  --bg:#f7f8fc;
+  --bg-raised:#ffffff;
+  --panel:#ffffff;
+  --panel-2:#f3f4fa;
+  --panel-border:#e3e6ef;
+  --hairline:#eceef5;
+  --text:#0e1121;
+  --text-dim:#4a5068;
+  --text-faint:#8a90a6;
+  --accent:#5b47f5;
+  --accent-dim:#4a37e0;
+  --accent-hover:#4a37e0;
+  --accent-soft:rgba(91,71,245,.08);
+  --accent-2:#0ea5e9;
+  --accent-gradient:linear-gradient(135deg,#6a4cf6 0%,#3b82f6 55%,#06b6d4 100%);
+  --text-gradient:linear-gradient(100deg,#5b3df5 0%,#2f6bf0 50%,#0891b2 100%);
+  --accent-warm:#b7791f;
+  --warm-soft:rgba(183,121,31,.09);
   --on-accent:#ffffff;
   --brand-deep:#141634;
-  --danger:#f87171;
-  --danger-soft:rgba(248,113,113,.12);
-  --success:#34d399;
-  --success-soft:rgba(52,211,153,.12);
-  --chip-bg:rgba(255,255,255,.05);
-  --shadow-sm:0 1px 2px rgba(0,0,0,.4);
-  --shadow-md:0 12px 32px -12px rgba(0,0,0,.6);
-  --shadow-lg:0 40px 80px -24px rgba(0,0,0,.75);
-  --glow:0 10px 40px -10px rgba(124,108,255,.55);
+  --danger:#dc2626;
+  --danger-soft:rgba(220,38,38,.07);
+  --success:#059669;
+  --success-soft:rgba(5,150,105,.08);
+  --chip-bg:#f1f2f8;
+  --shadow-sm:0 1px 2px rgba(16,24,40,.06);
+  --shadow-md:0 12px 32px -14px rgba(16,24,40,.18);
+  --shadow-lg:0 40px 80px -28px rgba(30,27,75,.28);
+  --glow:0 10px 30px -10px rgba(91,71,245,.45);
   --radius:12px;
   --radius-lg:18px;
   --code:'JetBrains Mono','SFMono-Regular',Consolas,monospace;
   --sans:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
   --display:'Plus Jakarta Sans','Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
   --mono:var(--sans);
-  --header-bg:rgba(7,8,13,.72);
-  color-scheme:dark;
-}
-@media (prefers-color-scheme: light){
-  :root:not([data-theme="dark"]){
-    --bg:#f7f8fc; --bg-raised:#ffffff; --panel:#ffffff; --panel-2:#f3f4fa;
-    --panel-border:#e3e6ef; --hairline:#eceef5;
-    --text:#0e1121; --text-dim:#4a5068; --text-faint:#8a90a6;
-    --accent:#5b47f5; --accent-dim:#4a37e0; --accent-hover:#4a37e0; --accent-soft:rgba(91,71,245,.08); --accent-2:#0ea5e9;
-    --accent-gradient:linear-gradient(135deg,#6a4cf6 0%,#3b82f6 55%,#06b6d4 100%);
-    --text-gradient:linear-gradient(100deg,#5b3df5 0%,#2f6bf0 50%,#0891b2 100%);
-    --accent-warm:#b7791f; --warm-soft:rgba(183,121,31,.09);
-    --danger:#dc2626; --danger-soft:rgba(220,38,38,.07); --success:#059669; --success-soft:rgba(5,150,105,.08);
-    --chip-bg:#f1f2f8;
-    --shadow-sm:0 1px 2px rgba(16,24,40,.06);
-    --shadow-md:0 12px 32px -14px rgba(16,24,40,.18);
-    --shadow-lg:0 40px 80px -28px rgba(30,27,75,.28);
-    --glow:0 10px 30px -10px rgba(91,71,245,.45);
-    --header-bg:rgba(247,248,252,.78);
-    color-scheme:light;
-  }
-}
-:root[data-theme="light"]{
-  --bg:#f7f8fc; --bg-raised:#ffffff; --panel:#ffffff; --panel-2:#f3f4fa;
-  --panel-border:#e3e6ef; --hairline:#eceef5;
-  --text:#0e1121; --text-dim:#4a5068; --text-faint:#8a90a6;
-  --accent:#5b47f5; --accent-dim:#4a37e0; --accent-hover:#4a37e0; --accent-soft:rgba(91,71,245,.08); --accent-2:#0ea5e9;
-  --accent-gradient:linear-gradient(135deg,#6a4cf6 0%,#3b82f6 55%,#06b6d4 100%);
-  --text-gradient:linear-gradient(100deg,#5b3df5 0%,#2f6bf0 50%,#0891b2 100%);
-  --accent-warm:#b7791f; --warm-soft:rgba(183,121,31,.09);
-  --danger:#dc2626; --danger-soft:rgba(220,38,38,.07); --success:#059669; --success-soft:rgba(5,150,105,.08);
-  --chip-bg:#f1f2f8;
-  --shadow-sm:0 1px 2px rgba(16,24,40,.06);
-  --shadow-md:0 12px 32px -14px rgba(16,24,40,.18);
-  --shadow-lg:0 40px 80px -28px rgba(30,27,75,.28);
-  --glow:0 10px 30px -10px rgba(91,71,245,.45);
   --header-bg:rgba(247,248,252,.78);
-  color-scheme:light;
+  color-scheme:only light;
 }
 
 /* ============ BASE ============ */
@@ -187,16 +151,10 @@ a.btn-ghost{ color:var(--text); }
   box-shadow:0 0 0 2px var(--bg), 0 0 0 3px var(--panel-border);
 }
 .user-name{ font-size:.86rem; color:var(--text-dim); font-weight:500; }
-.theme-toggle{
-  font-size:.8rem; font-weight:500; color:var(--text-dim); border:1px solid var(--panel-border); background:var(--chip-bg);
-  border-radius:999px; padding:.45em .95em; transition:color .15s ease, border-color .15s ease;
-}
-.theme-toggle:hover{ color:var(--text); border-color:var(--accent); }
 @media (max-width:560px){
   .user-name{ display:none; }
   .topbar{ position:static; flex-wrap:nowrap; padding:.7rem 1rem; }
   .topbar-right{ flex-wrap:nowrap; gap:.4rem; }
-  .theme-toggle{ padding:.4em .7em; }
 }
 
 main{ flex:1; display:flex; flex-direction:column; }
@@ -291,14 +249,8 @@ main{ flex:1; display:flex; flex-direction:column; }
 /* ============ EXAM BADGES (colour comes from --c) ============ */
 .exam-chip-badge, .cert-badge, .history-badge, .exam-card-badge, .exam-title-badge{
   font-family:var(--display); font-weight:800; letter-spacing:.01em;
-  color:var(--c,#8b7dff); background:color-mix(in srgb, var(--c,#8b7dff) 14%, transparent);
+  color:color-mix(in srgb, var(--c,#8b7dff) 70%, #000); background:color-mix(in srgb, var(--c,#8b7dff) 14%, transparent);
   border:1px solid color-mix(in srgb, var(--c,#8b7dff) 32%, transparent);
-}
-:root[data-theme="light"] .exam-chip-badge, :root[data-theme="light"] .cert-badge, :root[data-theme="light"] .history-badge,
-:root[data-theme="light"] .exam-card-badge, :root[data-theme="light"] .exam-title-badge{ color:color-mix(in srgb, var(--c,#8b7dff) 70%, #000); }
-@media (prefers-color-scheme: light){
-  :root:not([data-theme="dark"]) .exam-chip-badge, :root:not([data-theme="dark"]) .cert-badge, :root:not([data-theme="dark"]) .history-badge,
-  :root:not([data-theme="dark"]) .exam-card-badge, :root:not([data-theme="dark"]) .exam-title-badge{ color:color-mix(in srgb, var(--c,#8b7dff) 70%, #000); }
 }
 .exam-chip-badge{ font-size:.68rem; padding:.35em .6em; border-radius:999px; }
 
@@ -571,11 +523,9 @@ footer.app-foot{ text-align:center; padding:1.75rem 1.5rem; color:var(--text-fai
   background-size:56px 56px;
   -webkit-mask-image:radial-gradient(ellipse 70% 60% at 50% 0%, #000 30%, transparent 75%); mask-image:radial-gradient(ellipse 70% 60% at 50% 0%, #000 30%, transparent 75%);
 }
-.hero-glow{ position:absolute; border-radius:50%; filter:blur(90px); opacity:.55; }
+.hero-glow{ position:absolute; border-radius:50%; filter:blur(90px); opacity:.22; }
 .hero-glow.g1{ width:560px; height:560px; left:-120px; top:-220px; background:#6d5cff; animation:float-a 14s ease-in-out infinite; }
-.hero-glow.g2{ width:520px; height:520px; right:-140px; top:40px; background:#1fa8e8; opacity:.38; animation:float-b 16s ease-in-out infinite; }
-:root[data-theme="light"] .hero-glow{ opacity:.22; }
-@media (prefers-color-scheme: light){ :root:not([data-theme="dark"]) .hero-glow{ opacity:.22; } }
+.hero-glow.g2{ width:520px; height:520px; right:-140px; top:40px; background:#1fa8e8; animation:float-b 16s ease-in-out infinite; }
 @keyframes float-a{ 50%{ transform:translate(60px,40px); } }
 @keyframes float-b{ 50%{ transform:translate(-50px,30px); } }
 

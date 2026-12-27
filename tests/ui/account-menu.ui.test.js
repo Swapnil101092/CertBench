@@ -1,4 +1,4 @@
-// Browser test: the signed-in top bar is just the avatar; its menu holds Admin, Cart, My results, theme and Sign out.
+// Browser test: the signed-in top bar is just the avatar; its menu holds Admin, Cart, My results and Sign out.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -37,7 +37,7 @@ test('account menu: closed at first, opens on click, has every link, closes on E
   assert.equal(await page.isVisible('.account-menu'), true);
   assert.equal(await page.getAttribute('.user-chip', 'aria-expanded'), 'true');
   const items = (await page.locator('.account-item').allTextContents()).map(s => s.trim());
-  assert.deepEqual(items, ['Admin', 'Cart', 'My results', 'Light mode', 'Sign out']);
+  assert.deepEqual(items, ['Admin', 'Cart', 'My results', 'Sign out']);
   assert.match(await page.textContent('.account-head'), new RegExp(u.email.replace(/[.]/g, '\\.')));
 
   await page.keyboard.press('Escape');
