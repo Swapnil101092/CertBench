@@ -25,7 +25,7 @@ const DEFAULTS = {
   all_free: '0',                     // 1 = every certificate is free; each exam keeps its saved price
   all_sets_open: '1',                // 1 = every practice set of every exam is open from the start
   signup_alert_enabled: '1',         // 1 = email the admin(s) each time someone creates an account
-  signup_alert_email: ''             // blank = every admin account's email address
+  signup_alert_email: ''             // blank = the ADMIN_EMAILS addresses (else every admin account's email)
 };
 
 const EMAIL_RE = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
@@ -195,6 +195,10 @@ function signupAlertRecipients(){
   const r = getRaw();
   if(r.signup_alert_enabled !== '1') return [];
   if(r.signup_alert_email.trim()) return [r.signup_alert_email.trim()];
+  // The site owner's addresses from the ADMIN_EMAILS host setting come first; only without it do
+  // alerts go to the accounts marked admin in the database.
+  const owners = require('./auth').adminEmailList();
+  if(owners.length) return owners;
   return db.prepare("SELECT email FROM users WHERE is_admin = 1 AND email IS NOT NULL AND email <> ''").all().map(u => u.email);
 }
 

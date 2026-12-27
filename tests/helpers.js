@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-async function startServer(){
+async function startServer(extraEnv = {}){
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'certbench-test-'));
   const port = 4100 + Math.floor(Math.random() * 800);
   const env = {
@@ -13,7 +13,8 @@ async function startServer(){
     DB_PATH: path.join(dir, 'test.db'),
     JWT_SECRET: 'test-secret-' + Math.random(),
     // No email / SMS provider: the API hands back the codes so sign-up and password reset can be tested.
-    EMAIL_USER: '', EMAIL_PASS: '', BREVO_API_KEY: '', ADMIN_EMAILS: ''
+    EMAIL_USER: '', EMAIL_PASS: '', BREVO_API_KEY: '', ADMIN_EMAILS: '',
+    ...extraEnv
   };
   let proc, log = '';
   const base = `http://127.0.0.1:${port}`;

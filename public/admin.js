@@ -1285,7 +1285,7 @@ function viewSettings(){
     el('div', { class: 'adm-actions' }, [ el('button', { class: 'btn btn-ghost adm-small', type: 'button', onclick: function(){ about.value = s.defaults.aboutText; } }, ['Fill in the standard text to edit it']) ]),
     el('h2', {}, ['New sign-up alerts']),
     el('label', { class: 'adm-check' }, [alertOn, ' Email me each time someone creates an account']),
-    el('div', { class: 'adm-field' }, [ el('label', {}, ['Send alerts to', alertEmail]), el('div', { class: 'adm-hint' }, ['Blank = the email address of every admin account. The alert shows the new person’s name, username, email, mobile and account type.']), err('signupAlertEmail') ]),
+    el('div', { class: 'adm-field' }, [ el('label', {}, ['Send alerts to', alertEmail]), el('div', { class: 'adm-hint' }, ['Blank = the site owner’s email (the ADMIN_EMAILS setting on your host), or every admin account’s email if that isn’t set. The alert shows the new person’s name, username, email, mobile and account type.']), err('signupAlertEmail') ]),
     el('h2', {}, ['Contact us panel']),
     el('p', { class: 'adm-hint' }, ['Shown next to the About Us section on the home page.']),
     el('label', { class: 'adm-check' }, [contactOn, ' Show the Contact us panel (and the Contact links in the menu and footer)']),
