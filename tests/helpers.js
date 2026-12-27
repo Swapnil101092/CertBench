@@ -55,7 +55,7 @@ async function startServer(){
     if(r.status !== 201) return r;
     return api('/auth/register/verify', { method: 'POST', body: { registrationId: r.data.registrationId, emailCode: r.data.devEmailOtp, mobileCode: r.data.devMobileOtp } });
   }
-  return { api, signUp, stop, restart, base, sql, dbPath: env.DB_PATH, log: () => log };
+  return { api, signUp, stop, restart, base, sql, dbPath: env.DB_PATH, jwtSecret: env.JWT_SECRET, log: () => log };
 }
 
 let n = 0;

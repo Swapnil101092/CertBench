@@ -50,6 +50,9 @@ function api(path, opts){
     method: opts.method || 'GET', headers: headers,
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined
   }).then(function(res){
+    // The server renews a day-old login while it's in use: keep the fresh one.
+    var renewed = res.headers.get('X-Session-Token');
+    if(renewed && t){ try{ localStorage.setItem(TOKEN_KEY, renewed); }catch(e){} }
     return res.json().catch(function(){ return null; }).then(function(data){
       if(!res.ok){
         var err = new Error((data && data.error) || ('Request failed (' + res.status + ')'));
@@ -81,6 +84,84 @@ function guard(promise){
   });
 }
 
+// After signing in on the main site, come back here (the main site reads this once).
+function rememberReturnToAdmin(){
+  try{ localStorage.setItem('certbench-after-signin', JSON.stringify({ to: '/admin.html', at: Date.now() })); }catch(e){}
+}
+
+// ---------------------------------------------------------------- idle sign-out
+// The admin account can change the whole site, so the panel signs out after IDLE_MINUTES without a
+// click, key press, scroll or touch, warning WARN_MINUTES before. Activity in any open admin tab
+// counts (it's shared through localStorage), and a computer that slept past the limit signs out
+// as soon as it wakes. Signing out here ends the login on the main site too, the same as "Sign out".
+var IDLE_MINUTES = 30, WARN_MINUTES = 2;
+var ACTIVE_KEY = 'certbench-admin-active';
+var idleTimer = null, lastActive = 0, lastActiveSaved = 0, warnBox = null, warnTick = null;
+function sharedLastActive(){
+  var v = 0;
+  try{ v = Number(localStorage.getItem(ACTIVE_KEY)) || 0; }catch(e){}
+  return Math.max(v, lastActive);
+}
+function noteActivity(){
+  if(!idleTimer) return;
+  lastActive = Date.now();
+  if(lastActive - lastActiveSaved > 5000){   // at most every 5 seconds
+    lastActiveSaved = lastActive;
+    try{ localStorage.setItem(ACTIVE_KEY, String(lastActive)); }catch(e){}
+  }
+  if(warnBox) hideIdleWarning();
+}
+function checkIdle(){
+  if(!idleTimer) return;
+  if(!getToken()) return renderGate('expired');   // signed out in another tab
+  var idleMs = Date.now() - sharedLastActive();
+  var leftMs = IDLE_MINUTES * 60000 - idleMs;
+  if(leftMs <= 0) return idleSignOut();
+  if(leftMs <= WARN_MINUTES * 60000) showIdleWarning();
+  else if(warnBox) hideIdleWarning();
+}
+function idleSignOut(){
+  try{ localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(ACTIVE_KEY); }catch(e){}
+  renderGate('idle');
+}
+function showIdleWarning(){
+  if(warnBox) return updateIdleWarning();
+  var stay = el('button', { class: 'btn btn-primary', type: 'button', onclick: noteActivity }, ['Stay signed in']);
+  warnBox = el('div', { class: 'adm-idle-backdrop' }, [
+    el('div', { class: 'adm-idle', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'adm-idle-title', 'aria-describedby': 'adm-idle-text' }, [
+      el('h2', { id: 'adm-idle-title' }, ['Are you still there?']),
+      el('p', { id: 'adm-idle-text' }, ['']),
+      el('div', { class: 'adm-gate-actions' }, [stay])
+    ])
+  ]);
+  document.body.appendChild(warnBox);
+  updateIdleWarning();
+  warnTick = setInterval(checkIdle, 1000);
+  stay.focus();
+}
+function updateIdleWarning(){
+  var left = Math.max(0, Math.ceil((IDLE_MINUTES * 60000 - (Date.now() - sharedLastActive())) / 1000));
+  var m = Math.floor(left / 60), sec = left % 60;
+  warnBox.querySelector('#adm-idle-text').textContent = 'You’ll be signed out in ' + m + ':' + (sec < 10 ? '0' : '') + sec + ' because there’s been no activity for a while.';
+}
+function hideIdleWarning(){
+  clearInterval(warnTick); warnTick = null;
+  if(warnBox && warnBox.parentNode) warnBox.parentNode.removeChild(warnBox);
+  warnBox = null;
+}
+function startIdleWatch(){
+  if(idleTimer) return;
+  idleTimer = setInterval(checkIdle, 15000);
+  lastActiveSaved = 0;
+  noteActivity();   // opening the panel counts as activity
+}
+function stopIdleWatch(){ clearInterval(idleTimer); idleTimer = null; }
+['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll'].forEach(function(type){
+  window.addEventListener(type, noteActivity, { passive: true, capture: true });
+});
+document.addEventListener('visibilitychange', function(){ if(!document.hidden) checkIdle(); });
+window.addEventListener('focus', checkIdle);
+
 // ---------------------------------------------------------------- state
 var S = {
   view: 'overview',            // overview | exams | exam | exam-new | settings
@@ -92,10 +173,13 @@ var S = {
 
 // ---------------------------------------------------------------- gate (not signed in / not an admin)
 function renderGate(kind){
+  stopIdleWatch();
+  hideIdleWarning();
   clear(root);
   var msgs = {
     signin:  ['Sign in to continue', 'The admin panel uses your normal CertBench login. Sign in on the main site with an admin account, then come back to this page.'],
-    expired: ['Your session has ended', 'Please sign in again on the main site, then reload this page.'],
+    expired: ['Your session has ended', 'Please sign in again. You’ll come straight back to this page.'],
+    idle:    ['You were signed out', 'For safety, the admin panel signs you out after ' + IDLE_MINUTES + ' minutes without activity. Sign in again to carry on.'],
     notadmin:['This account is not an admin', 'Only accounts that have been given admin access can use this page.']
   };
   var m = msgs[kind];
@@ -109,7 +193,7 @@ function renderGate(kind){
     card.appendChild(el('code', { class: 'adm-code' }, ['npm run make-admin -- username']));
   }
   card.appendChild(el('div', { class: 'adm-gate-actions' }, [
-    el('a', { class: 'btn btn-primary', href: '/#login' }, ['Go to sign in']),
+    el('a', { class: 'btn btn-primary', href: '/#login', onclick: rememberReturnToAdmin }, ['Go to sign in']),
     el('a', { class: 'btn btn-ghost', href: '/' }, ['Back to the site'])
   ]));
   root.appendChild(card);
@@ -1348,6 +1432,7 @@ function boot(){
   guard(api('/overview').then(function(d){
     S.overview = d; S.view = 'overview';
     renderApp();
+    startIdleWatch();
     fetch('/api/auth/me', { headers: { Authorization: 'Bearer ' + getToken() } })
       .then(function(r){ return r.ok ? r.json() : null; })
       .then(function(j){ if(j && j.user){ S.meName = j.user.name; if(S.view === 'overview') renderApp(); } })
