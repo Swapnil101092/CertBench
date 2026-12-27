@@ -102,6 +102,22 @@ async function sendViaBrevo(toEmail, subject, text, html){
   return { delivered: true, devFallback: false };
 }
 
+// Any plain message (used for admin alerts). Same delivery path as the code emails.
+async function sendEmail(toEmail, subject, text, html){
+  if(brevoConfigured()) return sendViaBrevo(toEmail, subject, text, html);
+  const t = getTransporter();
+  if(!t){
+    console.log(`[DEV EMAIL FALLBACK] Would email ${toEmail} — "${subject}": ${text}`);
+    return { delivered: false, devFallback: true };
+  }
+  const info = await t.sendMail({
+    from: process.env.EMAIL_FROM || `"CertBench" <${process.env.EMAIL_USER}>`,
+    to: toEmail, subject, text, html
+  });
+  console.log(`[EMAIL] Sent to ${toEmail} ("${subject}") — messageId: ${info.messageId}`);
+  return { delivered: true, devFallback: false };
+}
+
 async function sendCodeEmail(toEmail, code, { subject, intro, footer }){
   const text = `${intro} ${code}. ${footer}`;
   const html = `<p>${intro}</p>
@@ -135,4 +151,4 @@ async function sendCodeEmail(toEmail, code, { subject, intro, footer }){
   return { delivered: true, devFallback: false };
 }
 
-module.exports = { sendOtpEmail, sendPasswordResetEmail, isConfigured };
+module.exports = { sendOtpEmail, sendPasswordResetEmail, sendEmail, isConfigured };

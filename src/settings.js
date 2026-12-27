@@ -23,7 +23,9 @@ const DEFAULTS = {
   contact_phone: '+91 8421603458',
   contact_email: 'swapneeljain@gmail.com',
   all_free: '0',                     // 1 = every certificate is free; each exam keeps its saved price
-  all_sets_open: '1'                 // 1 = every practice set of every exam is open from the start
+  all_sets_open: '1',                // 1 = every practice set of every exam is open from the start
+  signup_alert_enabled: '1',         // 1 = email the admin(s) each time someone creates an account
+  signup_alert_email: ''             // blank = every admin account's email address
 };
 
 const EMAIL_RE = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
@@ -57,6 +59,8 @@ function getForAdmin(){
     contactEmail: r.contact_email,
     allFree: r.all_free === '1',
     allSetsOpen: r.all_sets_open === '1',
+    signupAlertEnabled: r.signup_alert_enabled === '1',
+    signupAlertEmail: r.signup_alert_email,
     defaults: { aboutText: DEFAULT_ABOUT }
   };
 }
@@ -98,6 +102,16 @@ function validate(input){
   if('allSetsOpen' in input){
     if(typeof input.allSetsOpen !== 'boolean') errors.allSetsOpen = 'Must be on or off.';
     else clean.all_sets_open = input.allSetsOpen ? '1' : '0';
+  }
+  if('signupAlertEnabled' in input){
+    if(typeof input.signupAlertEnabled !== 'boolean') errors.signupAlertEnabled = 'Must be on or off.';
+    else clean.signup_alert_enabled = input.signupAlertEnabled ? '1' : '0';
+  }
+  if('signupAlertEmail' in input){
+    const v = str(input.signupAlertEmail);
+    if(v === null) errors.signupAlertEmail = 'Must be text.';
+    else if(v && (v.length > 254 || !EMAIL_RE.test(v))) errors.signupAlertEmail = 'Enter a valid email address, or leave it blank to use the admin accounts.';
+    else clean.signup_alert_email = v;
   }
   if('visitorCounterEnabled' in input){
     if(typeof input.visitorCounterEnabled !== 'boolean') errors.visitorCounterEnabled = 'Must be on or off.';
@@ -176,4 +190,12 @@ function setsOpen(exam){
   return !!exam.sets_unlocked || allSetsOpen();
 }
 
-module.exports = { allFree, pricePaise, allSetsOpen, setsOpen, getForAdmin, getPublic, validate, save, DEFAULTS };
+// Where "new sign-up" alerts go: [] when switched off.
+function signupAlertRecipients(){
+  const r = getRaw();
+  if(r.signup_alert_enabled !== '1') return [];
+  if(r.signup_alert_email.trim()) return [r.signup_alert_email.trim()];
+  return db.prepare("SELECT email FROM users WHERE is_admin = 1 AND email IS NOT NULL AND email <> ''").all().map(u => u.email);
+}
+
+module.exports = { signupAlertRecipients, allFree, pricePaise, allSetsOpen, setsOpen, getForAdmin, getPublic, validate, save, DEFAULTS };
