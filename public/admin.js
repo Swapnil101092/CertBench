@@ -1269,6 +1269,8 @@ function viewSettings(){
   var showAddress = el('input', { type: 'checkbox', checked: s.contactShowAddress });
   var showPhone = el('input', { type: 'checkbox', checked: s.contactShowPhone });
   var showEmail = el('input', { type: 'checkbox', checked: s.contactShowEmail });
+  var alertOn = el('input', { type: 'checkbox', checked: s.signupAlertEnabled });
+  var alertEmail = el('input', { class: 'adm-input', type: 'text', maxlength: '254', value: s.signupAlertEmail || '', placeholder: 'Leave blank to use your admin account email' });
   var contactFields = el('div', {});
   function syncContact(){ contactFields.classList.toggle('adm-dimmed', !contactOn.checked); }
   contactOn.addEventListener('change', syncContact);
@@ -1281,6 +1283,9 @@ function viewSettings(){
     el('h2', {}, ['About Us text']),
     el('div', { class: 'adm-field' }, [ el('label', {}, ['About Us', about]), el('div', { class: 'adm-hint' }, ['Separate paragraphs with a blank line. Leave empty to use the standard text.']), err('aboutText') ]),
     el('div', { class: 'adm-actions' }, [ el('button', { class: 'btn btn-ghost adm-small', type: 'button', onclick: function(){ about.value = s.defaults.aboutText; } }, ['Fill in the standard text to edit it']) ]),
+    el('h2', {}, ['New sign-up alerts']),
+    el('label', { class: 'adm-check' }, [alertOn, ' Email me each time someone creates an account']),
+    el('div', { class: 'adm-field' }, [ el('label', {}, ['Send alerts to', alertEmail]), el('div', { class: 'adm-hint' }, ['Blank = the email address of every admin account. The alert shows the new person’s name, username, email, mobile and account type.']), err('signupAlertEmail') ]),
     el('h2', {}, ['Contact us panel']),
     el('p', { class: 'adm-hint' }, ['Shown next to the About Us section on the home page.']),
     el('label', { class: 'adm-check' }, [contactOn, ' Show the Contact us panel (and the Contact links in the menu and footer)']),
@@ -1304,7 +1309,8 @@ function viewSettings(){
           promoEnabled: promoOn.checked, promoText: promoText.value, aboutText: about.value,
           contactEnabled: contactOn.checked, contactShowAddress: showAddress.checked, contactShowPhone: showPhone.checked, contactShowEmail: showEmail.checked,
           contactTitle: cTitle.value, contactIntro: cIntro.value,
-          contactAddress: address.value, contactPhone: phone.value, contactEmail: email.value
+          contactAddress: address.value, contactPhone: phone.value, contactEmail: email.value,
+          signupAlertEnabled: alertOn.checked, signupAlertEmail: alertEmail.value
         } }).then(function(d){
           S.settings = d.settings; toast('Saved. The website shows the change immediately.', 'ok');
         }).catch(function(e){

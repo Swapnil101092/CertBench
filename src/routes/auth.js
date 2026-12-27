@@ -7,6 +7,7 @@ const { sendOtpEmail, sendPasswordResetEmail, isConfigured: emailConfigured } = 
 const sms = require('../sms');
 const registration = require('../registration');
 const Audience = require('../audience');
+const { notifyNewSignup } = require('../signup-alert');
 
 const router = express.Router();
 
@@ -146,6 +147,7 @@ router.post('/register/verify', (req, res) => {
   registration.remove(p.id);
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid);
+  notifyNewSignup(user);   // emails the site owner; never delays or fails the sign-up
   res.status(201).json({ token: signSessionToken(user), user: publicUser(user) });
 });
 
