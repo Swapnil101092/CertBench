@@ -56,7 +56,7 @@ test('signup alert: message escapes HTML and shows the account type', () => {
   assert.match(m.text, /IST/);
 });
 
-test('signup alert: goes to the ADMIN_EMAILS owner address, not other admin accounts', async () => {
+test('signup alert: goes to ADMIN_EMAILS and every admin account, once each', async () => {
   const s2 = await startServer({ ADMIN_EMAILS: 'Owner@Example.com' });
   try{
     const other = validUser({ username: 'other_admin' });
@@ -64,8 +64,9 @@ test('signup alert: goes to the ADMIN_EMAILS owner address, not other admin acco
     s2.sql('UPDATE users SET is_admin = 1 WHERE username = ?', other.username);
     await s2.signUp(validUser({ name: 'Owner Check' }));
     await wait();
-    const line = s2.log().split('\n').find(l => l.includes('New CertBench sign-up: Owner Check'));
-    assert.ok(line && line.includes('owner@example.com'), s2.log());
-    assert.ok(!line.includes(other.email));
+    const sent = s2.log().split('\n').filter(l => l.includes('New CertBench sign-up: Owner Check'));
+    assert.equal(sent.length, 2, s2.log());
+    assert.ok(sent.some(l => l.includes('Owner@Example.com') || l.includes('owner@example.com')));
+    assert.ok(sent.some(l => l.includes(other.email)));
   } finally { s2.stop(); }
 });
