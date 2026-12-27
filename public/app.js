@@ -95,15 +95,10 @@ function brandWord(suffix){
 function brandLogo(){ return el('div',{class:'brand', role:'img', 'aria-label':'CertBench'},[ brandMark(), brandWord() ]); }
 
 function topbar(){
-  const saved = safeGetLS('certbench-theme');
-  const themeLabel = saved==='light' ? 'Dark mode' : 'Light mode';
   if(!state.currentUser){
-    return el('div',{class:'topbar'},[
-      brandLogo(),
-      el('div',{class:'topbar-right'},[ el('button',{class:'theme-toggle', onclick:toggleTheme},[themeLabel]) ])
-    ]);
+    return el('div',{class:'topbar'},[ brandLogo() ]);
   }
-  return el('div',{class:'topbar'},[ brandLogo(), el('div',{class:'topbar-right'},[ accountMenu(themeLabel) ]) ]);
+  return el('div',{class:'topbar'},[ brandLogo(), el('div',{class:'topbar-right'},[ accountMenu() ]) ]);
 }
 
 // ---- Account type: Students and IT Professionals each see their own certificates ----
@@ -151,8 +146,8 @@ function renderAccountTypePrompt(){
 }
 
 // The account menu: the avatar opens a dropdown (click or tap; also hover on devices with a mouse)
-// with Admin, Cart, My results, the theme switch and Sign out.
-function accountMenu(themeLabel){
+// with Admin, Cart, My results and Sign out.
+function accountMenu(){
   const u = state.currentUser;
   const initial = (u.name || '?').trim().charAt(0).toUpperCase();
   const inExam = state.screen === 'exam' || state.screen === 'review';
@@ -183,7 +178,6 @@ function accountMenu(themeLabel){
     item('My results', loadHistory);
     if(u.accountType) item('Switch to ' + ACCOUNT_TYPES[otherAccountType(u.accountType)].label, switchAccountType);
   }
-  item(themeLabel, toggleTheme);
   menu.appendChild(el('div',{class:'account-sep', role:'separator'}));
   item('Sign out', function(){
     if(inExam){
@@ -210,17 +204,6 @@ function accountMenu(themeLabel){
   wrap.appendChild(menu);
   return wrap;
 }
-function toggleTheme(){
-  const cur = document.documentElement.getAttribute('data-theme');
-  const next = cur === 'light' ? 'dark' : 'light';
-  document.documentElement.setAttribute('data-theme', next);
-  safeSetLS('certbench-theme', next);
-  render();
-}
-(function initTheme(){
-  const saved = safeGetLS('certbench-theme');
-  if(saved) document.documentElement.setAttribute('data-theme', saved);
-})();
 
 /* ============ AUTH SCREENS ============ */
 

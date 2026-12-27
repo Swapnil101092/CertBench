@@ -3,7 +3,6 @@
 
 var TOKEN_KEY = 'certbench-token';
 var root = document.getElementById('adm-root');
-try{ var savedTheme = localStorage.getItem('certbench-theme'); if(savedTheme) document.documentElement.setAttribute('data-theme', savedTheme); }catch(e){}
 
 // ---------------------------------------------------------------- tiny helpers
 // Everything is built with text nodes (never innerHTML), so nothing typed into the panel
