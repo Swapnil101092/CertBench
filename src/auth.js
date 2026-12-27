@@ -6,12 +6,22 @@ if(!JWT_SECRET){
   throw new Error('JWT_SECRET is not set. Copy .env.example to .env and set a strong random value.');
 }
 
+// A login lasts 7 days. While someone keeps using the site it renews itself: once a login is a day
+// old, the next signed-in request gets a fresh 7-day one back in the X-Session-Token header. So only
+// a week without any visit signs a student out.
+const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
+const SESSION_RENEW_AFTER_SECONDS = 24 * 60 * 60;
 function signSessionToken(user){
   return jwt.sign(
     { sub: user.id, username: user.username, purpose: 'session', tv: user.token_version || 0 },
     JWT_SECRET,
-    { expiresIn: '12h' }
+    { expiresIn: SESSION_TTL_SECONDS }
   );
+}
+function renewSessionIfOld(payload, u, res){
+  const age = Math.floor(Date.now() / 1000) - (payload.iat || 0);
+  if(age < SESSION_RENEW_AFTER_SECONDS) return;
+  res.set('X-Session-Token', signSessionToken(u));
 }
 
 function signResetToken(user){
@@ -36,7 +46,7 @@ function verifyToken(token){
 // upgrade doesn't sign anyone out.
 function sessionUser(payload){
   if(!payload || payload.purpose !== 'session') return null;
-  const u = db.prepare('SELECT id, token_version FROM users WHERE id = ?').get(payload.sub);
+  const u = db.prepare('SELECT id, username, token_version FROM users WHERE id = ?').get(payload.sub);
   if(!u) return null;
   if((payload.tv || 0) !== (u.token_version || 0)) return null;
   touchLastSeen(u.id);
@@ -57,18 +67,22 @@ function countActiveUsers(){
 function requireAuth(req, res, next){
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-  const u = sessionUser(token ? verifyToken(token) : null);
+  const payload = token ? verifyToken(token) : null;
+  const u = sessionUser(payload);
   if(!u){
-    return res.status(401).json({ error: 'Not authenticated.' });
+    // "session_expired" tells the site to go straight to the sign-in screen.
+    return res.status(401).json({ error: 'Your session has ended. Please sign in again.', code: 'session_expired' });
   }
+  renewSessionIfOld(payload, u, res);
   req.userId = u.id;
   next();
 }
 function optionalAuth(req, res, next){
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-  const u = sessionUser(token ? verifyToken(token) : null);
-  if(u) req.userId = u.id;          // an ended or deleted login is simply treated as "not signed in"
+  const payload = token ? verifyToken(token) : null;
+  const u = sessionUser(payload);
+  if(u){ req.userId = u.id; renewSessionIfOld(payload, u, res); }          // an ended or deleted login is simply treated as "not signed in"
   next();
 }
 
@@ -107,4 +121,4 @@ function requireAdmin(req, res, next){
   });
 }
 
-module.exports = { ACTIVE_WINDOW_MINUTES, countActiveUsers, signSessionToken, signResetToken, verifyToken, requireAuth, requireAdmin, optionalAuth, isAdminUser, adminEmailList, adminEmailsActive };
+module.exports = { SESSION_TTL_SECONDS, SESSION_RENEW_AFTER_SECONDS, ACTIVE_WINDOW_MINUTES, countActiveUsers, signSessionToken, signResetToken, verifyToken, requireAuth, requireAdmin, optionalAuth, isAdminUser, adminEmailList, adminEmailsActive };

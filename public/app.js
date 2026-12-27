@@ -41,8 +41,17 @@ async function api(path, opts){
     headers,
     body: opts.body ? JSON.stringify(opts.body) : undefined
   });
+  // The server renews a day-old login while it's in use: keep the fresh one.
+  const renewed = res.headers.get('X-Session-Token');
+  if(renewed && state.token){ state.token = renewed; safeSetLS('certbench-token', renewed); }
   let data = null;
   try{ data = await res.json(); }catch(e){ data = null; }
+  if(res.status === 401 && data && data.code === 'session_expired' && state.currentUser){
+    // The login ran out (or was ended) while the site was open: go straight to the sign-in screen
+    // instead of showing an error. The caller is left waiting, so it can't pop up an error on top.
+    sessionEnded();
+    return new Promise(() => {});
+  }
   if(!res.ok){
     const err = new Error((data && data.error) || 'Request failed.');
     err.status = res.status;
@@ -1431,9 +1440,20 @@ async function finishSignIn(data){
   state.regDraft = null; state.regVerify = null;   // forget the form (and the password)
   state.loginError = ''; state.loginNotice = '';
   await loadExams();
+  // Sent here to sign in again by the admin page: go back to it.
+  if(returnToAdminAfterSignIn()) return;
   state.screen = 'select';
   if(await openPendingSharedExam()) return;
   render();
+}
+const AFTER_SIGNIN_KEY = 'certbench-after-signin';
+function returnToAdminAfterSignIn(){
+  let saved = null;
+  try{ saved = JSON.parse(safeGetLS(AFTER_SIGNIN_KEY) || 'null'); }catch(e){}
+  safeRemoveLS(AFTER_SIGNIN_KEY);
+  if(!saved || saved.to !== '/admin.html' || Date.now() - saved.at > 60*60*1000 || !state.currentUser.isAdmin) return false;
+  window.location.href = '/admin.html';
+  return true;
 }
 
 // Sign-up step 2: enter the codes sent to the email and mobile number.
@@ -2519,6 +2539,12 @@ function goToReview(){
 function exitExam(){
   const ok = window.confirm('Exit this exam? Your progress on this set won’t be saved, and you can start it again later.');
   if(!ok) return;
+  const slug = discardExam();
+  if(slug) loadSets(slug);
+  else { state.screen = 'select'; render(); }
+}
+// Drops the exam in progress without saving it. Returns the exam's slug.
+function discardExam(){
   clearInterval(state.timerHandle);
   const slug = state.setsExamSlug || (state.examMeta && state.examMeta.slug);
   state.attemptId = null;
@@ -2532,8 +2558,7 @@ function exitExam(){
   state.sections = null;
   state.sectionIdx = 0;
   state.sectionNotice = '';
-  if(slug) loadSets(slug);
-  else { state.screen = 'select'; render(); }
+  return slug;
 }
 
 function renderReview(){
@@ -2834,12 +2859,85 @@ function signOut(){
   loadLandingExams();
 }
 
+// The login ended while the site was open (it ran out, the password was changed, or it was
+// signed out in another tab): show the sign-in screen with a note saying why.
+function sessionEnded(){
+  if(!state.currentUser) return;
+  signOut();
+  state.loginNotice = 'Your session has ended. Please sign in again.';
+  render();
+}
+
+/* ============ BROWSER BACK / FORWARD ============ */
+// Each screen gets a browser history entry, so Back moves to the previous screen inside the site
+// instead of leaving it. Signing in or out replaces the entry, and Back never shows a signed-in
+// screen after signing out (or the sign-in screens while signed in).
+const SIGNED_OUT_SCREENS = ['landing', 'login', 'register', 'verify-reg', 'forgot', 'reset'];
+function isSignedInScreen(screen){ return screen !== 'loading' && SIGNED_OUT_SCREENS.indexOf(screen) === -1; }
+function isExamScreen(screen){ return screen === 'exam' || screen === 'review'; }
+let restoringHistory = false;
+function historyEntry(){ return { cb: state.screen, slug: state.screen === 'sets' ? state.setsExamSlug : null }; }
+function recordScreenChange(prev){
+  if(restoringHistory) return;
+  const cur = state.screen;
+  if(cur === 'loading') return;
+  const replace = !prev || prev === 'loading'
+    || isSignedInScreen(prev) !== isSignedInScreen(cur)   // signed in or out
+    || (isExamScreen(prev) && (isExamScreen(cur) || cur === 'results'));   // inside one exam, or it was just submitted
+  try{
+    if(replace) window.history.replaceState(historyEntry(), '');
+    else window.history.pushState(historyEntry(), '');
+  }catch(e){}
+}
+window.addEventListener('popstate', async function(e){
+  const entry = e.state;
+  if(!entry || !entry.cb) return;   // not one of ours (e.g. a #section link)
+  if(isExamScreen(state.screen) && !isExamScreen(entry.cb)){
+    const ok = window.confirm('Leave the exam? Your answers on this set will be lost.');
+    if(!ok){ try{ window.history.pushState(historyEntry(), ''); }catch(err){} return; }
+    discardExam();
+  }
+  const signedIn = !!state.currentUser;
+  let screen = entry.cb;
+  if(signedIn && !isSignedInScreen(screen)) screen = 'select';
+  else if(!signedIn && isSignedInScreen(screen)) screen = 'login';
+  else if(isExamScreen(screen) && !isExamScreen(state.screen)) screen = entry.slug || state.setsExamSlug ? 'sets' : 'select';   // that exam is over
+  else if(screen === 'results' && !state.results) screen = 'select';
+  else if(screen === 'verify-reg' && !state.regVerify) screen = 'register';
+  else if(screen === 'reset' && !state.resetToken) screen = 'forgot';
+  restoringHistory = true;
+  try{
+    const slug = entry.slug || state.setsExamSlug;
+    if(screen === 'sets' && slug && (slug !== state.setsExamSlug || !state.setsExamMeta)) await loadSets(slug);
+    else if(screen === 'sets' && !slug){ state.screen = 'select'; render(); }
+    else { state.screen = screen; render(); }
+  } finally {
+    restoringHistory = false;
+  }
+  if(state.screen !== entry.cb){ try{ window.history.replaceState(historyEntry(), ''); }catch(err){} }
+});
+// Reloading or closing the tab during a timed exam asks first.
+window.addEventListener('beforeunload', function(e){
+  if(isExamScreen(state.screen) && state.attemptId){ e.preventDefault(); e.returnValue = ''; }
+});
+// Signed out (or renewed) in another tab.
+window.addEventListener('storage', function(e){
+  if(e.key !== 'certbench-token') return;
+  if(!e.newValue){ if(state.currentUser) sessionEnded(); }
+  else if(state.token && e.newValue !== state.token) state.token = e.newValue;
+});
+// A page brought back by Back/Forward from the browser's cache: check the login is still there.
+window.addEventListener('pageshow', function(e){
+  if(e.persisted && state.currentUser && !safeGetLS('certbench-token')) sessionEnded();
+});
+
 /* ============ RENDER ============ */
 let lastRenderedScreen = null;
 function render(){
   root.innerHTML = '';
   // A new screen opens at the top, not at the scroll position of the one before it.
   const screenChanged = state.screen !== lastRenderedScreen;
+  if(screenChanged) recordScreenChange(lastRenderedScreen);
   lastRenderedScreen = state.screen;
   const container = el('div',{});
   container.style.display='flex'; container.style.flexDirection='column'; container.style.minHeight='100vh';
