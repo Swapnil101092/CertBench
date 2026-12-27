@@ -633,7 +633,8 @@ function categoryChips(cats, total, active, onPick, extra){
   }
   row.appendChild(chip('all', 'All', total));
   cats.forEach(c => row.appendChild(chip(c.id, c.label, c.count)));
-  if(extra && extra.freeCount) row.appendChild(chip('free', 'Free', extra.freeCount));
+  // Only worth a chip when some exams are paid; with every exam free it would just repeat "All".
+  if(extra && extra.freeCount && extra.freeCount < total) row.appendChild(chip('free', 'Free', extra.freeCount));
   return row;
 }
 // One shared sentence for the details every exam has in common, so the cards don't repeat it.
@@ -836,7 +837,8 @@ function renderLanding(){
     stat(facts.n || '—', facts.n === 1 ? 'Exam' : 'Exams'),
     catCount ? stat(catCount, catCount === 1 ? 'Subject area' : 'Subject areas') : stat('Timed', 'Like the real exam'),
     facts.totalQ >= 100 ? stat((Math.floor(facts.totalQ / 100) * 100).toLocaleString('en-IN') + '+', 'Practice questions') : stat('Instant', 'Results'),
-    freeExams ? stat(freeExams, freeExams === 1 ? 'Free exam to try' : 'Free exams to try') : stat('Instant', 'Results')
+    freeExams && freeExams === navExams.length ? stat('100%', 'Free, no payment needed')
+      : freeExams ? stat(freeExams, freeExams === 1 ? 'Free exam to try' : 'Free exams to try') : stat('Instant', 'Results')
   ]));
 
   // ---- exams: real exams, real prices ----
@@ -989,7 +991,9 @@ function renderLanding(){
       // Unlocking, grading and My results are covered by "How it works", and original questions by About Us.
       feature(ICON_CLOCK, 'A real countdown', 'Every set runs against the clock and is submitted automatically when time runs out. VITEEE times each section on its own, like the real exam.'),
       feature(ICON_GRID, 'Question palette', 'Jump to any question and see at a glance what you have answered, skipped or not yet visited.'),
-      feature(ICON_CART, 'Pay once per exam', 'No subscription: buy only the exams you need, or add several to the cart and pay once.'),
+      navExams.length && navExams.every(x => x.price === 0)
+        ? feature(ICON_CHECK, 'Free to practise', 'Every exam is free right now. No card, no subscription: sign up and start a set.')
+        : feature(ICON_CART, 'Pay once per exam', 'No subscription: buy only the exams you need, or add several to the cart and pay once.'),
       feature(ICON_PHONE_APP, 'Practice anywhere', 'Works on your phone and can be installed like an app from your browser.')
     ])
   ]));
@@ -1771,7 +1775,7 @@ function renderSelect(){
   const searchWrap = el('div',{class:'search-wrap'},[ el('span',{class:'search-icon'},[icon(ICON_SEARCH, 18)]) ]);
   const searchInput = el('input',{
     type:'text', class:'search-input',
-    placeholder: state.currentUser && state.currentUser.accountType === 'student' ? 'Search exams by name…' : 'Search exams by name, e.g. "Azure", "AWS", "Kubernetes"…',
+    placeholder: state.currentUser && state.currentUser.accountType === 'student' ? 'Search exams by name…' : 'Search exams, e.g. AWS, Azure, Kubernetes…',
     value: state.examSearch || ''
   });
   searchInput.addEventListener('input', function(){
@@ -1841,8 +1845,8 @@ function renderSelect(){
         el('h3',{class:'cert-name'},[bank.name]),
         el('p',{class:'cert-desc'},[bank.description]),
         el('div',{class:'cert-meta'},[
-          el('span',{},[el('b',{},[String(bank.question_count)]), 'questions per set']),
-          el('span',{},[el('b',{},[String(bank.set_count||5)]), 'practice sets']),
+          el('span',{},[el('b',{},[String(bank.question_count)]), 'questions']),
+          el('span',{},[el('b',{},[String(bank.set_count||5)]), 'sets']),
           el('span',{},[el('b',{},[bank.duration_minutes+' min']), bank.sections && bank.sections.length ? bank.sections.length + ' timed sections' : 'time limit']),
           el('span',{},[el('b',{},[bank.pass_pct+'%']), 'to pass'])
         ]),
@@ -2203,7 +2207,7 @@ function renderSets(){
         el('div',{class:'cert-badge'},[`S${s.setNumber}`]),
         isLocked ? el('span',{class:'set-state locked'},[icon(ICON_LOCK, 14), 'Locked'])
           : best !== null && best >= meta.passPct ? el('span',{class:'set-state passed'},[icon(ICON_CHECK, 14), 'Passed'])
-          : el('span',{class:'set-state open'},['Unlocked'])
+          : state.availableSets.some(x => x.locked) ? el('span',{class:'set-state open'},['Unlocked']) : null
       ]),
       el('h3',{class:'cert-name'},[`Set ${s.setNumber}`]),
       el('div',{class:'cert-meta'},[
