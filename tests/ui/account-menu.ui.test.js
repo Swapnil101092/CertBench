@@ -19,7 +19,7 @@ async function signedInPage(viewport, opts){
   const u = validUser(opts && opts.admin ? {} : { accountType: 'professional' });
   await srv.signUp(u);
   if(opts && opts.admin) srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
-  const token = (await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } })).data.token;
+  const token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   const ctx = await browser.newContext({ viewport, hasTouch: !!(opts && opts.touch), isMobile: !!(opts && opts.touch) });
   await ctx.addInitScript(t => { try{ localStorage.setItem('certbench-token', t); }catch(e){} }, token);
   const page = await ctx.newPage();

@@ -19,7 +19,7 @@ test.after(async () => { if(browser) await browser.close(); if(srv) srv.stop(); 
 async function tokenFor(accountType){
   const u = validUser({ accountType });
   await srv.signUp(u);
-  return (await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } })).data.token;
+  return (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
 }
 async function context(token, opts){
   const ctx = await browser.newContext(Object.assign({ viewport: { width: 1280, height: 900 } }, opts || {}));

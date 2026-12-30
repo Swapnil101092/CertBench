@@ -9,7 +9,7 @@ test.before(async () => {
   const a = validUser({ username: 'boss_user' });
   await srv.signUp(a);
   srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', 'boss_user');
-  const l = await srv.api('/auth/login', { method: 'POST', body: { username: a.username, password: a.password } });
+  const l = await srv.api('/auth/login', { method: 'POST', body: { email: a.email, password: a.password } });
   token = l.data.token;
 });
 test.after(() => srv && srv.stop());

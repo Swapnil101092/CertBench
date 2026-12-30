@@ -15,7 +15,7 @@ test.before(async () => {
 test.after(() => srv && srv.stop());
 
 async function login(u){
-  return (await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } })).data.token;
+  return (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
 }
 async function account(type){
   const u = validUser(type === undefined ? {} : { accountType: type });

@@ -54,7 +54,7 @@ test('sign-up: the account type is required', async () => {
 test('older account: asked once, then sees only its own exams, and can switch from the menu', async () => {
   const u = validUser();
   await srv.signUp(u);           // no account type, like accounts made before the split
-  const token = (await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } })).data.token;
+  const token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await ctx.addInitScript(t => { try{ localStorage.setItem('certbench-token', t); }catch(e){} }, token);
   const page = await ctx.newPage();

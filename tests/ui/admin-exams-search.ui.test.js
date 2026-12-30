@@ -18,7 +18,7 @@ test('admin certificates: search filters the list, shows a count, and an empty m
   const u = validUser();
   await srv.signUp(u);
   srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
-  const token = (await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } })).data.token;
+  const token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await ctx.addInitScript(t => { try{ localStorage.setItem('certbench-token', t); }catch(e){} }, token);
   const page = await ctx.newPage();

@@ -9,7 +9,7 @@ let srv, admin;
 async function signUp(over, noAttempt){
   const u = validUser(over);
   await srv.signUp(u);
-  const l = await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } });
+  const l = await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } });
   if(!noAttempt){
     srv.sql("INSERT INTO attempts (user_id, exam_id, finished_at, correct_count, total_count, score_pct, passed) SELECT id, (SELECT MIN(id) FROM exams), datetime('now'), 25, 30, 83.3, 1 FROM users WHERE username = ?", u.username);
   }

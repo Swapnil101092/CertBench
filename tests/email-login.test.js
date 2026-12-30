@@ -42,10 +42,11 @@ test('made-up usernames never clash and avoid reserved names', async () => {
   assert.ok(d.data.user.username.length >= 3);
 });
 
-test('existing accounts can still sign in with their old username', async () => {
+test('a username no longer signs anyone in, only the email does', async () => {
   const u = validUser();
   assert.equal((await srv.signUp(u)).status, 201);
-  assert.equal((await login({ username: u.username, password: u.password })).status, 200);
+  assert.equal((await login({ username: u.username, password: u.password })).status, 400);
+  assert.equal((await login({ email: u.username, password: u.password })).status, 401);
   assert.equal((await login({ email: u.email, password: u.password })).status, 200);
 });
 

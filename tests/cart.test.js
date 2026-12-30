@@ -13,7 +13,7 @@ test.before(async () => {
   srv = await startServer();
   const u = validUser();
   await srv.signUp(u);
-  token = (await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } })).data.token;
+  token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   const exams = (await srv.api('/exams', { token })).data.exams;
   slugs = exams.map(e => e.slug);
   // Three paid exams (₹199, ₹299, ₹499) and one free one.
@@ -64,7 +64,7 @@ test('cart: verify needs a real signature and only the buyer\'s own order', asyn
 test('cart: a correctly signed Razorpay payment unlocks every exam in the order; a forged one does not', async () => {
   const u = validUser();
   await srv.signUp(u);
-  const t2 = (await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } })).data.token;
+  const t2 = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   const uid = (await srv.api('/auth/me', { token: t2 })).data.user.id;
   // A pending order for two exams, as a live checkout would leave it.
   const { DatabaseSync } = require('node:sqlite');

@@ -36,7 +36,7 @@ test('E2E: register -> email + mobile codes -> signed in -> /me -> forgot -> res
   assert.ok(!('user' in step1.data) && !('token' in step1.data), 'no account until the codes are confirmed');
 
   // Not an account yet: the username cannot sign in.
-  const early = await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } });
+  const early = await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } });
   assert.equal(early.status, 401);
 
   // Wrong codes: each one is reported on its own field.
@@ -60,9 +60,9 @@ test('E2E: register -> email + mobile codes -> signed in -> /me -> forgot -> res
   assert.equal(me.status, 200);
   assert.equal(me.data.user.email, u.email.toLowerCase());
 
-  // Sign-in is username + password only: no code.
-  const login = await srv.api('/auth/login', { method: 'POST', body: { username: u.username.toUpperCase(), password: u.password } });
-  assert.equal(login.status, 200, 'username sign-in is case-insensitive');
+  // Sign-in is email + password only: no code.
+  const login = await srv.api('/auth/login', { method: 'POST', body: { email: u.email.toUpperCase(), password: u.password } });
+  assert.equal(login.status, 200, 'email sign-in is case-insensitive');
   assert.ok(login.data.token && !login.data.pendingToken && !login.data.devOtp);
   assert.equal((await srv.api('/auth/me', { token: login.data.token })).status, 200);
   assert.equal((await srv.api('/auth/verify-otp', { method: 'POST', body: {} })).status, 404, 'the old sign-in code step is gone');
@@ -76,9 +76,9 @@ test('E2E: register -> email + mobile codes -> signed in -> /me -> forgot -> res
   const old = await srv.api('/auth/me', { token: login.data.token });
   assert.equal(old.status, 401, 'password reset signs out old sessions');
 
-  const oldPw = await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } });
+  const oldPw = await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } });
   assert.equal(oldPw.status, 401);
-  const newPw = await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: 'NewPass#456' } });
+  const newPw = await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: 'NewPass#456' } });
   assert.equal(newPw.status, 200);
 });
 
@@ -168,8 +168,8 @@ test('password reset codes are capped per account per hour', async () => {
 
 test('login with wrong password or unknown user gives the same 401', async () => {
   const u = validUser(); await srv.signUp(u);
-  const a = await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: 'Wrong#Pass1' } });
-  const b = await srv.api('/auth/login', { method: 'POST', body: { username: 'no_such_user', password: 'Wrong#Pass1' } });
+  const a = await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: 'Wrong#Pass1' } });
+  const b = await srv.api('/auth/login', { method: 'POST', body: { email: 'no_such_user@example.com', password: 'Wrong#Pass1' } });
   assert.equal(a.status, 401); assert.equal(b.status, 401); assert.equal(a.data.error, b.data.error);
 });
 

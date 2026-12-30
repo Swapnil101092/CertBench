@@ -8,7 +8,7 @@ const Explanations = require('../src/explanations');
 
 let srv, admin, student;
 const query = (sql, ...params) => { const d = new DatabaseSync(srv.dbPath); try{ return d.prepare(sql).all(...params); } finally { d.close(); } };
-async function login(u){ return (await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } })).data.token; }
+async function login(u){ return (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token; }
 
 test.before(async () => {
   srv = await startServer();

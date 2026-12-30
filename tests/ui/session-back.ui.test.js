@@ -19,7 +19,7 @@ async function account(opts){
   const u = validUser(opts && opts.admin ? {} : { accountType: 'professional' });
   await srv.signUp(u);
   if(opts && opts.admin) srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
-  const token = (await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } })).data.token;
+  const token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   return { u, token };
 }
 async function signedInPage(opts){

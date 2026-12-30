@@ -18,7 +18,7 @@ test('admin opens all VITEEE sets; a student then sees no locked sets', async ()
   const a = validUser();
   await srv.signUp(a);
   srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', a.username);
-  const adminToken = (await srv.api('/auth/login', { method: 'POST', body: { username: a.username, password: a.password } })).data.token;
+  const adminToken = (await srv.api('/auth/login', { method: 'POST', body: { email: a.email, password: a.password } })).data.token;
 
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await ctx.addInitScript(t => { try{ localStorage.setItem('certbench-token', t); }catch(e){} }, adminToken);

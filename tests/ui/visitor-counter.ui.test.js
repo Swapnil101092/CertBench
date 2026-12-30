@@ -36,7 +36,7 @@ test('admin can hide and show the home page visitor counter from Site settings',
   const a = validUser({ username: 'ui_visit_admin' });
   await srv.signUp(a);
   srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', 'ui_visit_admin');
-  const l = await srv.api('/auth/login', { method: 'POST', body: { username: a.username, password: a.password } });
+  const l = await srv.api('/auth/login', { method: 'POST', body: { email: a.email, password: a.password } });
   const token = l.data.token;
 
   const ctx = await browser.newContext();

@@ -53,7 +53,7 @@ test('admin page loads with no CSP violations', async () => {
   const u = validUser();
   await srv.signUp(u);
   srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
-  const token = (await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } })).data.token;
+  const token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   const { ctx, page } = await watchedPage(token);
   await page.goto(srv.base + '/admin');
   await page.waitForLoadState('networkidle');
@@ -65,7 +65,7 @@ test('admin image uploads work under the CSP (the browser previews and resizes t
   const u = validUser();
   await srv.signUp(u);
   srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
-  const token = (await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } })).data.token;
+  const token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   const { ctx, page } = await watchedPage(token);
   await page.goto(srv.base + '/admin');
   await page.click('button:has-text("Site settings")');

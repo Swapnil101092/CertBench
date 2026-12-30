@@ -14,7 +14,7 @@ test.before(async () => {
   const u = validUser();
   await srv.signUp(u);
   srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
-  token = (await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } })).data.token;
+  token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
 });
 test.after(async () => { if(browser) await browser.close(); if(srv) srv.stop(); });
 
