@@ -42,7 +42,7 @@ test('visits: admin can hide the counter; visits are still counted while hidden'
   const a = validUser({ username: 'visit_admin' });
   await srv.signUp(a);
   srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', 'visit_admin');
-  const l = await srv.api('/auth/login', { method: 'POST', body: { username: a.username, password: a.password } });
+  const l = await srv.api('/auth/login', { method: 'POST', body: { email: a.email, password: a.password } });
   const token = l.data.token;
 
   let r = await srv.api('/admin/settings', { method: 'PUT', token, body: { visitorCounterEnabled: false } });

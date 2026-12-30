@@ -9,10 +9,10 @@ test.before(async () => {
   const a = validUser({ username: 'free_admin' });
   await srv.signUp(a);
   srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', a.username);
-  admin = (await srv.api('/auth/login', { method: 'POST', body: { username: a.username, password: a.password } })).data.token;
+  admin = (await srv.api('/auth/login', { method: 'POST', body: { email: a.email, password: a.password } })).data.token;
   const u = validUser({ username: 'free_student' });
   await srv.signUp(u);
-  student = (await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } })).data.token;
+  student = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   slug = (await srv.api('/exams', { token: student })).data.exams[0].slug;
   srv.sql('UPDATE exams SET price_inr_paise = 49900 WHERE slug = ?', slug);
 });

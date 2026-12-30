@@ -178,20 +178,16 @@ router.post('/register/resend', async (req, res) => {
   res.json(response);
 });
 
-// ---- POST /api/auth/login  (email + password; email and mobile were verified at sign-up) ----
-// `{ email, password }`. Older pages sent `{ username, password }`: that still works, and a value
-// without an "@" is looked up as a username so nobody who remembers theirs is locked out.
+// ---- POST /api/auth/login  { email, password }  (email and mobile were verified at sign-up) ----
+// Only the email signs in: usernames are made automatically and are not a way in.
 router.post('/login', (req, res) => {
-  const { email, username, password } = req.body || {};
-  const id = typeof email === 'string' && email.trim() ? email : username;
-  if(typeof id !== 'string' || typeof password !== 'string' || !id.trim() || !password){
+  const { email, password } = req.body || {};
+  if(typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password){
     return res.status(400).json({ error: 'Email and password are required.' });
   }
 
-  const key = String(id).trim().toLowerCase();
-  const user = key.includes('@')
-    ? db.prepare('SELECT * FROM users WHERE lower(email) = ? ORDER BY id LIMIT 1').get(key)
-    : db.prepare('SELECT * FROM users WHERE username = ?').get(key);
+  const key = email.trim().toLowerCase();
+  const user = db.prepare('SELECT * FROM users WHERE lower(email) = ? ORDER BY id LIMIT 1').get(key);
   if(!user || !bcrypt.compareSync(password, user.password_hash)){
     return res.status(401).json({ error: 'Incorrect email or password.' });
   }

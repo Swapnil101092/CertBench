@@ -5,7 +5,7 @@ const { startServer, validUser } = require('./helpers');
 
 let srv, adminToken;
 async function login(u){
-  const l = await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } });
+  const l = await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } });
   return l.data.token;
 }
 test.before(async () => {

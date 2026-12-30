@@ -7,7 +7,7 @@ let srv, admin, user;
 async function signUp(over){
   const u = validUser(over);
   await srv.signUp(u);
-  const l = await srv.api('/auth/login', { method: 'POST', body: { username: u.username, password: u.password } });
+  const l = await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } });
   return l.data.token;
 }
 // A real 1x1 PNG

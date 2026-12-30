@@ -18,10 +18,10 @@ test.before(async () => {
   const a = validUser({ username: 'vit_admin' });
   await srv.signUp(a);
   srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', a.username);
-  admin = (await srv.api('/auth/login', { method: 'POST', body: { username: a.username, password: a.password } })).data.token;
+  admin = (await srv.api('/auth/login', { method: 'POST', body: { email: a.email, password: a.password } })).data.token;
   const s = validUser({ username: 'vit_student' });
   await srv.signUp(s);
-  student = (await srv.api('/auth/login', { method: 'POST', body: { username: s.username, password: s.password } })).data.token;
+  student = (await srv.api('/auth/login', { method: 'POST', body: { email: s.email, password: s.password } })).data.token;
   srv.sql("UPDATE exams SET price_inr_paise = 0 WHERE slug = 'viteee'");   // skip payment in these tests
 });
 test.after(() => srv && srv.stop());
