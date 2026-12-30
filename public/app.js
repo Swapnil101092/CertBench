@@ -691,6 +691,19 @@ function examListLabel(list){
   return 'Certifications you can practice: ' + list.map(x => x.name).join(', ');
 }
 
+// Landing hero photo: a student studying (AI-generated in Canva for CertBench, no real person).
+// If the picture can't load, the exam-screen preview below takes its place.
+function renderHeroPhoto(){
+  const fig = el('div',{class:'hero-photo'});
+  const img = el('img',{src:'/hero-student.jpg', alt:'A smiling student practising mock tests on a laptop', width:'1200', height:'904', decoding:'async', fetchpriority:'high'});
+  img.addEventListener('error', () => fig.replaceWith(renderHeroMockup()));
+  fig.appendChild(img);
+  fig.appendChild(el('div',{class:'mock-float mock-float-score hero-photo-score', 'aria-hidden':'true'},[
+    el('div',{class:'mini-ring'},[ el('span',{},['86%']) ]),
+    el('div',{},[ el('div',{class:'mock-float-title'},['Sample result']), el('div',{class:'mock-float-sub'},['Set 1 · Pass']) ])
+  ]));
+  return fig;
+}
 // Landing hero: a faithful mini-preview of the real exam screen (sample question from the Azure bank).
 function renderHeroMockup(){
   const f = landingFacts();
@@ -865,7 +878,7 @@ function renderLanding(){
   heroInner.appendChild(heroCopy);
   heroInner.appendChild(el('div',{class:'hero-visual'},[
     el('div',{class:'hero-script', 'aria-hidden':'true'},['Practice', el('br'), 'Learn', el('br'), 'Improve', el('br'), 'Succeed']),
-    renderHeroMockup()
+    renderHeroPhoto()
   ]));
   hero.appendChild(heroInner);
   wrap.appendChild(hero);
