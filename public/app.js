@@ -695,7 +695,7 @@ function examListLabel(list){
 // If the picture can't load, the exam-screen preview below takes its place.
 function renderHeroPhoto(){
   const fig = el('div',{class:'hero-photo'});
-  const img = el('img',{src:'/hero-student.jpg', alt:'A smiling student practising mock tests on a laptop', width:'1200', height:'904', decoding:'async', fetchpriority:'high'});
+  const img = el('img',{src:'/hero-student.jpg', alt:'A smiling student practising mock tests on a laptop', width:'1100', height:'888', decoding:'async', fetchpriority:'high'});
   img.addEventListener('error', () => fig.replaceWith(renderHeroMockup()));
   fig.appendChild(img);
   fig.appendChild(el('div',{class:'mock-float mock-float-score hero-photo-score', 'aria-hidden':'true'},[

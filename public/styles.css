@@ -1046,9 +1046,9 @@ footer.app-foot{ text-align:center; padding:1.75rem 1.5rem; color:var(--text-fai
 .hero-photo{ position:relative; width:100%; max-width:620px; }
 .hero-photo img{
   display:block; width:100%; height:auto;
-  -webkit-mask-image:linear-gradient(to right, transparent 0%, #000 22%, #000 88%, transparent 100%), linear-gradient(to bottom, transparent 0%, #000 18%, #000 85%, transparent 100%);
+  -webkit-mask-image:linear-gradient(to right, transparent 0%, #000 14%, #000 92%, transparent 100%), linear-gradient(to bottom, transparent 0%, #000 10%, #000 88%, transparent 100%);
   -webkit-mask-composite:source-in;
-          mask-image:linear-gradient(to right, transparent 0%, #000 22%, #000 88%, transparent 100%), linear-gradient(to bottom, transparent 0%, #000 18%, #000 85%, transparent 100%);
+          mask-image:linear-gradient(to right, transparent 0%, #000 14%, #000 92%, transparent 100%), linear-gradient(to bottom, transparent 0%, #000 10%, #000 88%, transparent 100%);
           mask-composite:intersect;
 }
 .hero-photo-score{ position:absolute; left:.5rem; bottom:1.5rem; animation:bob 6s ease-in-out infinite; }
