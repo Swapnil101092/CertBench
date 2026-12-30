@@ -322,6 +322,48 @@ const ICON_SEARCH = [
   { tag:'circle', attrs:{ cx:'11', cy:'11', r:'7' } },
   { tag:'path',   attrs:{ d:'m20 20-3.5-3.5' } }
 ];
+const ICON_USERS = [
+  { tag:'circle', attrs:{ cx:'9', cy:'8', r:'3.5' } },
+  { tag:'path', attrs:{ d:'M2.5 20c0-3.6 2.9-6.2 6.5-6.2s6.5 2.6 6.5 6.2' } },
+  { tag:'path', attrs:{ d:'M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2c2.1.7 3.5 2.8 3.5 5.8' } }
+];
+const ICON_LIST = [
+  { tag:'rect', attrs:{ x:'4', y:'3', width:'16', height:'18', rx:'2' } },
+  { tag:'path', attrs:{ d:'M8 8h8M8 12h8M8 16h5' } }
+];
+const ICON_TROPHY = [
+  { tag:'path', attrs:{ d:'M7 4h10v5a5 5 0 0 1-10 0V4z' } },
+  { tag:'path', attrs:{ d:'M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3M12 14v3M8 21h8M9 17h6v4H9z' } }
+];
+const ICON_CAP = [
+  { tag:'path', attrs:{ d:'M2 9.5 12 5l10 4.5-10 4.5L2 9.5z' } },
+  { tag:'path', attrs:{ d:'M6 11.3V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-4.7M22 9.5V15' } }
+];
+const ICON_BARS = [ { tag:'path', attrs:{ d:'M4 20V14M9.3 20V10M14.6 20V6M20 20V3M3 21h18' } } ];
+const ICON_CODE = [
+  { tag:'rect', attrs:{ x:'2.5', y:'4', width:'19', height:'13', rx:'2' } },
+  { tag:'path', attrs:{ d:'M8 21h8M12 17v4M9.5 8.5 7 10.5l2.5 2M14.5 8.5l2.5 2-2.5 2' } }
+];
+const ICON_LAYERS = [
+  { tag:'path', attrs:{ d:'M12 3 2.5 8 12 13l9.5-5L12 3z' } },
+  { tag:'path', attrs:{ d:'m2.5 12 9.5 5 9.5-5M2.5 16l9.5 5 9.5-5' } }
+];
+const ICON_GEAR = [
+  { tag:'circle', attrs:{ cx:'12', cy:'12', r:'3' } },
+  { tag:'path', attrs:{ d:'M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1' } }
+];
+const ICON_USER_PLUS = [
+  { tag:'circle', attrs:{ cx:'10', cy:'8', r:'4' } },
+  { tag:'path', attrs:{ d:'M3 21c0-3.9 3.1-7 7-7 1.6 0 3 .5 4.2 1.3M19 14v6M16 17h6' } }
+];
+const ICON_CLIPBOARD = [
+  { tag:'rect', attrs:{ x:'5', y:'4', width:'14', height:'17', rx:'2' } },
+  { tag:'path', attrs:{ d:'M9 4V3h6v1M9 13l2 2 4-4' } }
+];
+const ICON_PLAY = [
+  { tag:'circle', attrs:{ cx:'12', cy:'12', r:'9.5' } },
+  { tag:'path', attrs:{ d:'M10 8.5v7l6-3.5-6-3.5z' } }
+];
 const ICON_CHECK = [ { tag:'path', attrs:{ d:'m5 12 5 5L20 7' } } ];
 const ICON_CART = [
   { tag:'circle', attrs:{ cx:'9', cy:'20', r:'1.5' } },
@@ -489,17 +531,6 @@ function heroSubText(){
 function setsAllOpen(){
   return !!(state.siteSettings && state.siteSettings.allSetsOpen);
 }
-function howStepTexts(){
-  const f = landingFacts();
-  const one = !f.n ? 'Choose the certification you are preparing for.'
-    : (f.it ? 'Choose from ' + plural(f.it, 'IT certification') : 'Choose your subject')
-      + (f.jee && f.it ? ', or practise for ' + f.entrance + (f.entranceFree ? ' for free.' : '.') : '.');
-  const qTxt = f.samePerSet && f.perSet ? ' of ' + f.perSet + ' questions' : '';
-  const passTxt = f.samePass ? ' with ' + f.passPct + '% or more' : ' (the pass mark is shown on each exam)';
-  const two = 'Every exam has ' + f.setCount + ' practice sets' + qTxt + ' with a countdown timer. '
-    + (setsAllOpen() ? 'Take them in any order. Pass mark: ' + (f.samePass ? f.passPct + '% or more.' : 'shown on each exam.') : 'Pass a set' + passTxt + ' to unlock the next one.');
-  return { one, two };
-}
 function aboutParagraphs(){
   const a = state.siteSettings && state.siteSettings.about;
   return (a && a.length) ? a : DEFAULT_ABOUT;
@@ -660,6 +691,19 @@ function examListLabel(list){
   return 'Certifications you can practice: ' + list.map(x => x.name).join(', ');
 }
 
+// Landing hero photo: a student studying (AI-generated in Canva for CertBench, no real person).
+// If the picture can't load, the exam-screen preview below takes its place.
+function renderHeroPhoto(){
+  const fig = el('div',{class:'hero-photo'});
+  const img = el('img',{src:'/hero-student.jpg', alt:'A smiling student practising mock tests on a laptop', width:'1100', height:'888', decoding:'async', fetchpriority:'high'});
+  img.addEventListener('error', () => fig.replaceWith(renderHeroMockup()));
+  fig.appendChild(img);
+  fig.appendChild(el('div',{class:'mock-float mock-float-score hero-photo-score', 'aria-hidden':'true'},[
+    el('div',{class:'mini-ring'},[ el('span',{},['86%']) ]),
+    el('div',{},[ el('div',{class:'mock-float-title'},['Sample result']), el('div',{class:'mock-float-sub'},['Set 1 · Pass']) ])
+  ]));
+  return fig;
+}
 // Landing hero: a faithful mini-preview of the real exam screen (sample question from the Azure bank).
 function renderHeroMockup(){
   const f = landingFacts();
@@ -795,8 +839,8 @@ function renderLanding(){
   ]);
 
   const headerActions = el('div',{class:'landing-header-actions'},[
-    authLink('login','pill-btn pill-signin',['Sign in']),
-    authLink('register','pill-btn pill-register',['Register'])
+    authLink('login','pill-btn pill-signin',['Log In']),
+    authLink('register','pill-btn pill-register',[navExams.length && navExams.every(x => x.price === 0) ? 'Sign Up Free' : 'Sign Up'])
   ]);
   const header = el('div',{class:'landing-header'},[
     brandLogo(),
@@ -810,36 +854,95 @@ function renderLanding(){
   const hero = el('section',{class:'landing-hero'});
   hero.appendChild(el('div',{class:'hero-bg', 'aria-hidden':'true'},[ el('div',{class:'hero-grid'}), el('div',{class:'hero-glow g1'}), el('div',{class:'hero-glow g2'}) ]));
   const heroInner = el('div',{class:'hero-inner'});
+  const allFreeNow = navExams.length > 0 && navExams.every(x => x.price === 0);
+  const heroHasIt = navExams.some(x => audienceOf(x) === 'professional');
+  const heroHasStudent = navExams.some(x => audienceOf(x) === 'student');
+  const heroEntrance = entranceLabel(navExams.filter(isJee));
   const heroCopy = el('div',{class:'hero-copy'},[
-    el('div',{class:'hero-badge'},[ el('span',{class:'hero-badge-dot'}), 'Practice before the real exam' ]),
-    el('h1',{class:'hero-title'},[
-      'Walk into your certification exam ',
-      el('span',{class:'hero-highlight'},['already knowing you’ll pass']),
-      '.'
-    ]),
-    el('p',{class:'hero-sub'},[ heroSubText() ])
+    el('div',{class:'hero-badge'},[ el('span',{class:'hero-badge-bolt'},[icon(ICON_BOLT, 14)]), allFreeNow ? 'Free mock tests & exam practice platform' : 'Mock tests & exam practice platform' ]),
+    el('h1',{class:'hero-title'},
+      heroHasIt && heroHasStudent ? [ 'Prepare for IT Certifications ', el('span',{class:'hero-highlight'},['& ' + heroEntrance]), ' with Confidence' ]
+      : heroHasStudent ? [ 'Prepare for ', el('span',{class:'hero-highlight'},[heroEntrance]), ' with Confidence' ]
+      : [ 'Prepare for ', el('span',{class:'hero-highlight'},['IT Certifications']), ' with Confidence' ]),
+    el('p',{class:'hero-sub'},[ 'Practice real exam-style questions, track your progress, and boost your chances of success, all in one place.' ])
   ]);
   const heroCtas = el('div',{class:'hero-ctas'});
-  heroCtas.appendChild(authLink('register', 'btn btn-primary hero-btn', ['Get started free', icon(ICON_ARROW, 18)]));
-  heroCtas.appendChild(authLink('login', 'btn btn-ghost hero-btn', ['I already have an account']));
+  heroCtas.appendChild(authLink('register', 'btn btn-primary hero-btn', [allFreeNow ? 'Start Free Mock Test' : 'Start a Mock Test', icon(ICON_ARROW, 18)]));
+  const exploreBtn = el('button',{class:'btn btn-ghost hero-btn', type:'button'},['Explore Exams']);
+  exploreBtn.addEventListener('click', ()=> scrollToId('featured-exams'));
+  heroCtas.appendChild(exploreBtn);
   heroCopy.appendChild(heroCtas);
+  heroCopy.appendChild(el('ul',{class:'hero-ticks'},[
+    allFreeNow ? '100% Free Practice' : null, 'Real Exam Pattern', 'Instant Results', 'Progress Tracking'
+  ].filter(Boolean).map(t => el('li',{},[ icon(ICON_CHECK, 15), t ]))));
   heroInner.appendChild(heroCopy);
-  heroInner.appendChild(el('div',{class:'hero-visual'},[ renderHeroMockup() ]));
+  heroInner.appendChild(el('div',{class:'hero-visual'},[
+    el('div',{class:'hero-script', 'aria-hidden':'true'},['Practice', el('br'), 'Learn', el('br'), 'Improve', el('br'), 'Succeed']),
+    renderHeroPhoto()
+  ]));
   hero.appendChild(heroInner);
   wrap.appendChild(hero);
 
-  // ---- stats strip: every number comes from the live exam data ----
-  // Sets, questions per set and the pass mark are shown above the exam list, so they aren't repeated here.
-  function stat(v, label){ return el('div',{class:'stat'},[ el('b',{},[String(v)]), el('span',{},[label]) ]); }
-  const freeExams = navExams.filter(x => x.price === 0).length;
-  const catCount = facts.catLabels.length;
-  wrap.appendChild(el('section',{class:'stats-strip'},[
-    stat(facts.n || '—', facts.n === 1 ? 'Exam' : 'Exams'),
-    catCount ? stat(catCount, catCount === 1 ? 'Subject area' : 'Subject areas') : stat('Timed', 'Like the real exam'),
-    facts.totalQ >= 100 ? stat((Math.floor(facts.totalQ / 100) * 100).toLocaleString('en-IN') + '+', 'Practice questions') : stat('Instant', 'Results'),
-    freeExams && freeExams === navExams.length ? stat('100%', 'Free, no payment needed')
-      : freeExams ? stat(freeExams, freeExams === 1 ? 'Free exam to try' : 'Free exams to try') : stat('Instant', 'Results')
-  ]));
+  // ---- stats card (overlaps the bottom of the hero): every number is real ----
+  // Learners comes from the server (actual accounts, rounded down; hidden below 50).
+  function stat(ic, v, label){
+    return el('div',{class:'stat'},[ el('span',{class:'stat-icon'},[icon(ic, 26)]), el('div',{},[ el('b',{},[String(v)]), el('span',{},[label]) ]) ]);
+  }
+  const learners = state.siteSettings && state.siteSettings.learners;
+  const itCount = navExams.filter(x => audienceOf(x) === 'professional').length;
+  const entranceExams = navExams.filter(isJee);
+  const statItems = [
+    learners ? stat(ICON_USERS, learners.toLocaleString('en-IN') + '+', 'Registered learners')
+      : allFreeNow ? stat(ICON_USERS, '100%', 'Free, no payment needed') : null,
+    facts.totalQ >= 100 ? stat(ICON_LIST, (Math.floor(facts.totalQ / 100) * 100).toLocaleString('en-IN') + '+', 'Practice questions') : null,
+    itCount ? stat(ICON_TROPHY, itCount, itCount === 1 ? 'IT certification exam' : 'IT certification exams') : null,
+    entranceExams.length ? stat(ICON_CAP, entranceLabel(entranceExams), 'Complete preparation') : null,
+    stat(ICON_BARS, 'Track progress', '& improve faster')
+  ].filter(Boolean);
+  wrap.appendChild(el('section',{class:'stats-strip', style:'--n:' + statItems.length}, statItems));
+
+  // ---- featured exam groups: one card per area, each jumps to that part of the exam list ----
+  function featured(ic, tone, title, sub, go){
+    const b = el('button',{class:'featured-card', type:'button', style:'--tone:' + tone},[
+      el('span',{class:'featured-icon'},[icon(ic, 24)]),
+      el('span',{class:'featured-text'},[ el('b',{},[title]), el('span',{},[sub]) ]),
+      el('span',{class:'featured-go'},[icon(ICON_ARROW, 14)])
+    ]);
+    b.addEventListener('click', go);
+    return b;
+  }
+  function showCat(cat){
+    return () => {
+      state.landingCat = cat; state.landingShowAll = false; state.landingQuery = '';
+      if(state.landingAudience === 'student') state.landingAudience = 'all';
+      render(); setTimeout(() => scrollToId('exams'), 30);
+    };
+  }
+  const itList = navExams.filter(x => audienceOf(x) === 'professional');
+  const inCats = (ids) => itList.filter(x => ids.includes(examCategoryId(x.label, x.name)));
+  const sample = (list, n) => list.slice(0, n).map(x => x.label).join(', ');
+  const testing = inCats(['testing']);
+  const secNet = inCats(['security', 'networking']);
+  const featCards = [
+    itList.length ? featured(ICON_CODE, '#2f6bff', 'IT Certifications', sample(itList, 3) + (itList.length > 3 ? ' and more' : ''), showCat('all')) : null,
+    entranceExams.length ? featured(ICON_LAYERS, '#7c4dff', entranceLabel(entranceExams), 'Engineering entrance exam', () => {
+      if(state.landingAudience === 'professional') state.landingAudience = 'all';
+      render(); setTimeout(() => scrollToId('jee'), 30);
+    }) : null,
+    testing.length ? featured(ICON_SHIELD, '#16a36a', 'Software Testing', 'QA, test automation & more', showCat('testing')) : null,
+    secNet.length ? featured(ICON_GEAR, '#f06a1d', 'Other IT Exams', 'Networking, security & more', showCat(secNet.some(x => examCategoryId(x.label, x.name) === 'security') ? 'security' : 'networking')) : null
+  ].filter(Boolean);
+  if(featCards.length){
+    const viewAll = el('button',{class:'featured-all', type:'button'},['View all exams ', icon(ICON_ARROW, 14)]);
+    viewAll.addEventListener('click', () => {
+      state.landingCat = 'all'; state.landingShowAll = true; state.landingQuery = ''; state.landingAudience = 'all';
+      render(); setTimeout(() => scrollToId('exams'), 30);
+    });
+    wrap.appendChild(el('section',{class:'landing-section featured-sec', id:'featured-exams'},[
+      el('div',{class:'featured-head'},[ el('h2',{class:'featured-title'},['Featured Exams']), viewAll ]),
+      el('div',{class:'featured-grid', style:'--n:' + featCards.length}, featCards)
+    ]));
+  }
 
   // ---- exams: real exams, real prices ----
   // IT certifications get category tabs, a search box and a short "featured" list; Students' exams
@@ -998,24 +1101,26 @@ function renderLanding(){
     ])
   ]));
 
-  // ---- how it works ----
-  function howStep(n, title, text){
+  // ---- how it works: four steps with icons ----
+  function howStep(ic, title, text){
     return el('div',{class:'how-step'},[
-      el('div',{class:'how-num'},[String(n)]),
-      el('h3',{},[title]),
-      el('p',{},[text])
+      el('span',{class:'how-icon'},[icon(ic, 24)]),
+      el('div',{},[ el('h3',{},[title]), el('p',{},[text]) ])
     ]);
   }
-  const howTexts = howStepTexts();
+  const howArrow = () => el('span',{class:'how-arrow', 'aria-hidden':'true'},[icon(ICON_ARROW, 20)]);
   wrap.appendChild(el('section',{class:'landing-section', id:'how'},[
-    el('div',{class:'section-head'},[
-      el('span',{class:'eyebrow'},['How it works']),
-      el('h2',{class:'section-title'},['From sign-up to exam-ready in three steps'])
-    ]),
-    el('div',{class:'how-grid'},[
-      howStep(1, 'Pick a certification', howTexts.one),
-      howStep(2, 'Take timed practice sets', howTexts.two),
-      howStep(3, 'Review and improve', 'Get your score and a full answer breakdown the moment you submit, and track every attempt under My results.')
+    el('div',{class:'how-card'},[
+      el('h2',{class:'how-title'},['How ', el('span',{},['CertBench']), ' Works?']),
+      el('div',{class:'how-grid'},[
+        howStep(ICON_USER_PLUS, allFreeNow ? 'Create a free account' : 'Create an account', 'Sign up in seconds'),
+        howArrow(),
+        howStep(ICON_CLIPBOARD, 'Choose your exam', 'Select your preferred test'),
+        howArrow(),
+        howStep(ICON_PLAY, 'Take mock tests', 'Timed sets in the real exam pattern'),
+        howArrow(),
+        howStep(ICON_BARS, 'Track & improve', 'Instant results and every attempt saved')
+      ])
     ])
   ]));
 

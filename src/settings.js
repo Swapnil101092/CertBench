@@ -66,6 +66,15 @@ function getForAdmin(){
 }
 
 // What the public website reads (no login needed).
+// Home page "Learners" figure: the real number of accounts, rounded DOWN to a round figure
+// (so "120+" always means at least 120). Below 50 it is left out rather than showing a tiny number.
+function learnersShown(){
+  const n = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+  if(n < 50) return null;
+  const step = n >= 10000 ? 1000 : n >= 1000 ? 100 : 10;
+  return Math.floor(n / step) * step;
+}
+
 function getPublic(){
   const r = getRaw();
   const aboutSource = r.about_text.trim() ? r.about_text : DEFAULT_ABOUT;
@@ -73,6 +82,7 @@ function getPublic(){
     promo: { enabled: r.promo_enabled === '1', text: r.promo_text.trim() },
     visitorCounter: { enabled: r.visitor_counter_enabled === '1' },
     allSetsOpen: r.all_sets_open === '1',
+    learners: learnersShown(),
     about: aboutSource.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean),
     aboutPhotos: photos.list().map(p => ({ id: p.id, caption: p.caption, url: p.url })),
     // Hidden details are left out entirely, not just hidden by the page.
