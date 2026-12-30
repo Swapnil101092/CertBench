@@ -663,6 +663,7 @@ function categoryChips(cats, total, active, onPick, extra){
     return b;
   }
   row.appendChild(chip('all', 'All', total));
+  if(extra && extra.mineCount) row.appendChild(chip('mine', 'My exams', extra.mineCount));
   cats.forEach(c => row.appendChild(chip(c.id, c.label, c.count)));
   // Only worth a chip when some exams are paid; with every exam free it would just repeat "All".
   if(extra && extra.freeCount && extra.freeCount < total) row.appendChild(chip('free', 'Free', extra.freeCount));
@@ -1847,13 +1848,22 @@ function renderSelect(){
   const who = state.currentUser ? state.currentUser.name.split(' ')[0] : '';
   wrap.appendChild(el('div',{class:'select-head'},[
     el('h1',{},[who ? `Choose a mock exam, ${who}` : 'Choose a mock exam']),
-    el('p',{},['Each exam includes ' + (Math.max.apply(null, [0].concat(state.exams.map(e => e.set_count || 0))) || 5) + ' separate practice sets so you can retake it with fresh questions. Answers are graded on the server, so results are trustworthy.']),
+    el('p',{},['Each exam has ' + (Math.max.apply(null, [0].concat(state.exams.map(e => e.set_count || 0))) || 5) + ' practice sets, so you can retake it with fresh questions.']),
     state.currentUser && state.currentUser.accountType && !state.currentUser.isAdmin ? (function(){
       const t = state.currentUser.accountType;
       // Switching lives in the account menu only; this line just says what is shown.
       return el('p',{class:'audience-note'},['Showing certificates for ' + ACCOUNT_TYPES[t].plural + '. You can switch from your account menu.']);
     })() : null
   ]));
+
+  // Your progress so far: shown straight away from the last copy, then refreshed from the server.
+  const progressHolder = el('div',{});
+  if(state.currentUser) wrap.appendChild(progressHolder);
+  function renderProgress(){
+    progressHolder.innerHTML = '';
+    if(!state.currentUser) return;
+    progressHolder.appendChild(renderSelectProgress(state.myAttempts, state.exams));
+  }
 
   const searchWrap = el('div',{class:'search-wrap'},[ el('span',{class:'search-icon'},[icon(ICON_SEARCH, 18)]) ]);
   const searchInput = el('input',{
@@ -1878,12 +1888,16 @@ function renderSelect(){
   function renderExamGrid(){
     gridHolder.innerHTML = '';
     chipsHolder.innerHTML = '';
-    if(!selCats.some(c => c.id === state.examCat) && state.examCat !== 'free') state.examCat = 'all';
+    const progress = examProgress(state.myAttempts);
+    const practised = state.exams.filter(b => progress[b.slug]);
+    if(state.examCat === 'mine' && !practised.length) state.examCat = 'all';
+    if(!selCats.some(c => c.id === state.examCat) && state.examCat !== 'free' && state.examCat !== 'mine') state.examCat = 'all';
     chipsHolder.appendChild(categoryChips(selCats, state.exams.length, state.examCat, (id)=>{ state.examCat = id; renderExamGrid(); },
-      { freeCount: state.exams.filter(b => !(b.price_inr_paise > 0)).length }));
+      { freeCount: state.exams.filter(b => !(b.price_inr_paise > 0)).length, mineCount: practised.length }));
     const q = (state.examSearch || '').trim().toLowerCase();
     let filtered = state.exams;
-    if(state.examCat === 'free') filtered = filtered.filter(b => !(b.price_inr_paise > 0));
+    if(state.examCat === 'mine') filtered = practised.slice().sort((a, b) => progress[b.slug].lastAt.localeCompare(progress[a.slug].lastAt));
+    else if(state.examCat === 'free') filtered = filtered.filter(b => !(b.price_inr_paise > 0));
     else if(state.examCat !== 'all') filtered = filtered.filter(b => examCategoryId(b.short_label, b.name) === state.examCat);
     if(q) filtered = filtered.filter(bank =>
       bank.name.toLowerCase().includes(q) || bank.description.toLowerCase().includes(q) || bank.short_label.toLowerCase().includes(q)
@@ -1894,12 +1908,15 @@ function renderSelect(){
       return;
     }
 
+    // With every exam free, a "Free" label on every card says nothing.
+    const everyFree = state.exams.every(b => !(b.price_inr_paise > 0));
     const grid = el('div',{class:'cert-grid'});
     filtered.forEach(bank=>{
       const isPaid = bank.price_inr_paise > 0;
       const isEnrolled = bank.enrolled || !isPaid;
+      const mine = progress[bank.slug];
 
-      const priceBadge = el('span',{class:'price-badge '+(isPaid ? '' : 'free')},[
+      const priceBadge = everyFree ? null : el('span',{class:'price-badge '+(isPaid ? '' : 'free')},[
         isPaid ? formatRupees(bank.price_inr_paise) : 'Free'
       ]);
 
@@ -1907,7 +1924,7 @@ function renderSelect(){
       // exam or several are paid the same way. Once added, the main button takes you to the cart.
       let actionBtn, cartToggle = null;
       if(isEnrolled){
-        actionBtn = el('button',{class:'btn btn-primary'},['Choose a practice set', icon(ICON_ARROW, 16)]);
+        actionBtn = el('button',{class:'btn btn-primary'},[mine ? 'Continue practising' : 'Choose a practice set', icon(ICON_ARROW, 16)]);
         actionBtn.addEventListener('click', ()=> loadSets(bank.slug));
       } else if(inCart(bank.slug)){
         actionBtn = el('button',{class:'btn btn-primary cart-go', type:'button'},['Go to cart', icon(ICON_ARROW, 16)]);
@@ -1933,6 +1950,7 @@ function renderSelect(){
           el('span',{},[el('b',{},[bank.duration_minutes+' min']), bank.sections && bank.sections.length ? bank.sections.length + ' timed sections' : 'time limit']),
           el('span',{},[el('b',{},[bank.pass_pct+'%']), 'to pass'])
         ]),
+        mine ? renderExamProgressLine(mine, bank) : null,
         isEnrolled && isPaid ? el('div',{class:'enrolled-tag'},['✓ Enrolled']) : null,
         actionBtn,
         cartToggle
@@ -1942,9 +1960,92 @@ function renderSelect(){
     gridHolder.appendChild(grid);
   }
 
+  renderProgress();
   renderExamGrid();
   if(state.cart.length) wrap.appendChild(renderCartBar());
+  if(state.currentUser){
+    const forUser = state.currentUser.id;
+    api('/exams/attempts/mine').then(data => {
+      if(!state.currentUser || state.currentUser.id !== forUser || !progressHolder.isConnected) return;
+      state.myAttempts = data.attempts || [];
+      renderProgress();
+      renderExamGrid();
+    }).catch(()=>{});
+  }
   return wrap;
+}
+
+// Per exam: how many attempts, best score, which sets were passed, and when it was last practised.
+function examProgress(attempts){
+  const out = {};
+  (attempts || []).forEach(a => {
+    const p = out[a.examSlug] || (out[a.examSlug] = { attempts:0, best:0, passedSets:{}, lastAt:'', last:null });
+    p.attempts++;
+    if(a.scorePct > p.best) p.best = a.scorePct;
+    if(a.passed) p.passedSets[a.setNumber] = true;
+    if(!p.last || (a.finishedAt || '') > p.lastAt){ p.lastAt = a.finishedAt || ''; p.last = a; }
+  });
+  return out;
+}
+
+function renderExamProgressLine(p, bank){
+  const passed = Object.keys(p.passedSets).length;
+  const sets = bank.set_count || 5;
+  return el('div',{class:'cert-progress'},[
+    el('div',{class:'cert-progress-text'},[
+      el('span',{},['Best ', el('b',{},[p.best + '%'])]),
+      el('span',{},[el('b',{},[passed + ' of ' + sets]), ' sets passed'])
+    ]),
+    el('div',{class:'set-bar', title:'Sets passed'},[ el('span',{style:`width:${Math.round(100 * Math.min(passed, sets) / sets)}%`}) ])
+  ]);
+}
+
+// The panel above the exam list: a short summary and a button back to the exam you did last.
+function renderSelectProgress(attempts, exams){
+  if(!attempts || !attempts.length){
+    return el('div',{class:'my-progress empty'},[
+      el('div',{class:'my-progress-icon'},[icon(ICON_TROPHY, 20)]),
+      el('div',{},[
+        el('b',{},['Your progress will show up here']),
+        el('p',{},['Pick any exam below and start with Set 1. After each attempt you’ll see your best scores and which sets you’ve passed.'])
+      ])
+    ]);
+  }
+  const progress = examProgress(attempts);
+  const slugs = Object.keys(progress);
+  const passedSets = slugs.reduce((n, k) => n + Object.keys(progress[k].passedSets).length, 0);
+  const avg = Math.round(attempts.reduce((sum, a) => sum + a.scorePct, 0) / attempts.length);
+  const last = attempts.slice().sort((a, b) => (b.finishedAt || '').localeCompare(a.finishedAt || ''))[0];
+  const lastExam = exams.find(e => e.slug === last.examSlug);
+
+  const stat = (value, label) => el('div',{class:'my-progress-stat'},[el('b',{},[String(value)]), el('span',{},[label])]);
+  const historyBtn = el('button',{class:'link-btn', type:'button'},['See all my results']);
+  historyBtn.addEventListener('click', loadHistory);
+
+  let resume = null;
+  if(lastExam){
+    const go = el('button',{class:'btn btn-primary', type:'button'},['Continue', icon(ICON_ARROW, 16)]);
+    go.addEventListener('click', ()=> loadSets(lastExam.slug));
+    resume = el('div',{class:'my-progress-resume', style:`--c:${safeColor(lastExam.color)}`},[
+      el('span',{class:'cert-badge'},[lastExam.short_label]),
+      el('div',{class:'my-progress-resume-text'},[
+        el('span',{class:'my-progress-kicker'},['Pick up where you left off']),
+        el('b',{},[lastExam.name]),
+        el('span',{},['Last time: Set ' + last.setNumber + ' · ' + last.scorePct + '% · ' + (last.passed ? 'passed' : 'not passed yet')])
+      ]),
+      go
+    ]);
+  }
+
+  return el('div',{class:'my-progress'},[
+    el('div',{class:'my-progress-stats'},[
+      stat(slugs.length, slugs.length === 1 ? 'Exam practised' : 'Exams practised'),
+      stat(passedSets, passedSets === 1 ? 'Set passed' : 'Sets passed'),
+      stat(avg + '%', 'Average score'),
+      historyBtn
+    ]),
+    resume
+  ]);
 }
 
 // ---- Cart: pick several certificates and pay for them in one payment ----
@@ -2529,7 +2630,7 @@ function renderExam(){
   }
 
   const answeredCount = shown.filter(qq => state.answers[qq.id] !== undefined).length;
-  wrap.appendChild(el('div',{class:'exam-progress', title: answeredCount + ' of ' + shown.length + ' answered'},[
+  wrap.appendChild(el('div',{class:'cert-progress', title: answeredCount + ' of ' + shown.length + ' answered'},[
     el('span',{style:`width:${(answeredCount/shown.length*100).toFixed(1)}%`})
   ]));
   const layout = el('div',{class:'exam-layout'});
