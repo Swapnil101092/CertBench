@@ -23,6 +23,14 @@ test('admin create user: valid user accepted', async () => {
   const r = await srv.api('/admin/users', { method: 'POST', token, body: validUser({ username: 'new_member' }) });
   assert.equal(r.status, 201);
 });
+test('admin create user: no username needed, one is made from the email and they sign in by email', async () => {
+  const body = validUser({ email: 'walkin.student@example.com' }); delete body.username;
+  const r = await srv.api('/admin/users', { method: 'POST', token, body });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.user.username, 'walkin.student');
+  const l = await srv.api('/auth/login', { method: 'POST', body: { email: body.email, password: body.password } });
+  assert.equal(l.status, 200);
+});
 test('admin edit: legacy account with digits in username can still be edited', async () => {
   const info = srv.sql("INSERT INTO users (name, email, mobile, username, password_hash) VALUES ('Old Timer', 'old@example.com', '9876501234', 'olduser99', 'x')");
   const id = Number(info.lastInsertRowid);

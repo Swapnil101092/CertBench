@@ -8,6 +8,7 @@ const sms = require('../sms');
 const registration = require('../registration');
 const Audience = require('../audience');
 const { notifyNewSignup } = require('../signup-alert');
+const { autoUsername } = require('../auto-username');
 
 const router = express.Router();
 
@@ -31,7 +32,7 @@ function maskMobile(m){
 
 // Is the username, email or mobile already used by an account? Returns { field, message } or null.
 function takenField({ username, email, mobile }){
-  if(db.prepare('SELECT id FROM users WHERE username = ?').get(username)) return { field: 'username', message: 'That username is already taken.' };
+  if(username && db.prepare('SELECT id FROM users WHERE username = ?').get(username)) return { field: 'username', message: 'That username is already taken.' };
   if(db.prepare('SELECT id FROM users WHERE email = ?').get(email)) return { field: 'email', message: 'An account with that email already exists.' };
   if(db.prepare('SELECT id FROM users WHERE mobile = ?').get(mobile)) return { field: 'mobile', message: 'An account with that mobile number already exists.' };
   return null;
@@ -60,8 +61,11 @@ router.post('/register', async (req, res) => {
   const nameErr = checkName(name); if(nameErr) fields.name = nameErr;
   const emailErr = checkEmail(email); if(emailErr) fields.email = emailErr;
   const mobileErr = checkMobile(mobile); if(mobileErr) fields.mobile = mobileErr;
-  const userErr = checkUsername(username); if(userErr) fields.username = userErr;
-  const pwErr = checkPassword(password, typeof username === 'string' ? username : ''); if(pwErr) fields.password = pwErr;
+  // People sign in with their email now, so the form no longer asks for a username: one is made
+  // from the email when the account is created. A username sent by an older page is still checked.
+  const chosenUsername = username !== undefined && username !== null && !(typeof username === 'string' && username.trim() === '');
+  if(chosenUsername){ const userErr = checkUsername(username); if(userErr) fields.username = userErr; }
+  const pwErr = checkPassword(password, chosenUsername ? username : ''); if(pwErr) fields.password = pwErr;
   // Student or IT Professional (decides which certificates they see). The sign-up form always asks;
   // left out, the account sees everything and is asked on its first sign-in.
   if(accountType !== undefined && accountType !== null && !Audience.isAudience(accountType)) fields.accountType = 'Choose Student or IT Professional.';
@@ -73,7 +77,7 @@ router.post('/register', async (req, res) => {
   const trimmedName = clean.name(name);
   const trimmedEmail = clean.email(email);
   const digits = clean.mobile(mobile);
-  const uname = clean.username(username);
+  const uname = chosenUsername ? clean.username(username) : '';
 
   const taken = takenField({ username: uname, email: trimmedEmail, mobile: digits });
   if(taken) return res.status(409).json({ error: taken.message, fields: { [taken.field]: taken.message } });
@@ -136,13 +140,14 @@ router.post('/register/verify', (req, res) => {
 
   let info;
   try{
+    const uname = p.username || autoUsername(p.email);
     info = db.prepare(`
       INSERT INTO users (name, email, mobile, username, password_hash, email_verified, mobile_verified, account_type)
       VALUES (?, ?, ?, ?, ?, 1, ?, ?)
-    `).run(p.name, p.email, p.mobile, p.username, p.password_hash, p.mobile_code_hash ? 1 : 0, p.account_type || null);
+    `).run(p.name, p.email, p.mobile, uname, p.password_hash, p.mobile_code_hash ? 1 : 0, p.account_type || null);
   }catch(err){
     registration.remove(p.id);
-    return res.status(409).json({ error: 'That username or email is already registered.', restart: true });
+    return res.status(409).json({ error: 'An account with that email already exists.', restart: true });
   }
   registration.remove(p.id);
 
@@ -173,17 +178,22 @@ router.post('/register/resend', async (req, res) => {
   res.json(response);
 });
 
-// ---- POST /api/auth/login  (username + password; email and mobile were verified at sign-up) ----
+// ---- POST /api/auth/login  (email + password; email and mobile were verified at sign-up) ----
+// `{ email, password }`. Older pages sent `{ username, password }`: that still works, and a value
+// without an "@" is looked up as a username so nobody who remembers theirs is locked out.
 router.post('/login', (req, res) => {
-  const { username, password } = req.body || {};
-  if(typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password){
-    return res.status(400).json({ error: 'Username and password are required.' });
+  const { email, username, password } = req.body || {};
+  const id = typeof email === 'string' && email.trim() ? email : username;
+  if(typeof id !== 'string' || typeof password !== 'string' || !id.trim() || !password){
+    return res.status(400).json({ error: 'Email and password are required.' });
   }
 
-  const uname = String(username).trim().toLowerCase();
-  const user = db.prepare('SELECT * FROM users WHERE username = ?').get(uname);
+  const key = String(id).trim().toLowerCase();
+  const user = key.includes('@')
+    ? db.prepare('SELECT * FROM users WHERE lower(email) = ? ORDER BY id LIMIT 1').get(key)
+    : db.prepare('SELECT * FROM users WHERE username = ?').get(key);
   if(!user || !bcrypt.compareSync(password, user.password_hash)){
-    return res.status(401).json({ error: 'Incorrect username or password.' });
+    return res.status(401).json({ error: 'Incorrect email or password.' });
   }
   res.json({ token: signSessionToken(user), user: publicUser(user) });
 });
@@ -242,8 +252,7 @@ router.post('/reset-password', (req, res) => {
     return res.status(401).json({ error: 'Your reset session expired. Please request a new code.' });
   }
 
-  const resetUser = db.prepare('SELECT username FROM users WHERE id = ?').get(payload.sub);
-  const pwProblem = checkPassword(newPassword, resetUser ? resetUser.username : '');
+  const pwProblem = checkPassword(newPassword);
   if(pwProblem){
     return res.status(400).json({ error: pwProblem });
   }

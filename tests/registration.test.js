@@ -175,7 +175,7 @@ test('login with wrong password or unknown user gives the same 401', async () =>
 
 // ---------------------------------------------------------------- required fields / types
 test('every field is required', async () => {
-  for(const k of ['name', 'email', 'mobile', 'username', 'password']){
+  for(const k of ['name', 'email', 'mobile', 'password']){
     await expectRejected({ [k]: '' });
     await expectRejected({ [k]: '   ' });
   }

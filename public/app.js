@@ -1214,7 +1214,7 @@ function renderLogin(){
   ]);
 
   const form = el('div',{});
-  const userField = el('div',{class:'field'},[ el('label',{for:'username'},['Username']), el('input',{id:'username', autocomplete:'username', type:'text'}) ]);
+  const userField = el('div',{class:'field'},[ el('label',{for:'login-email'},['Email address']), el('input',{id:'login-email', autocomplete:'email', type:'email', autocapitalize:'none', spellcheck:'false'}) ]);
   const passField = el('div',{class:'field'},[ el('label',{for:'password'},['Password']), pwToggle(el('input',{id:'password', autocomplete:'current-password', type:'password'})) ]);
   const noticeDiv = state.loginNotice ? el('div',{class:'login-notice'},[state.loginNotice]) : null;
   const errorDiv = el('div',{class:'login-error'},[state.loginError]);
@@ -1229,12 +1229,12 @@ function renderLogin(){
 
   async function attemptLogin(){
     if(state.busy) return;
-    const u = document.getElementById('username').value.trim();
+    const u = document.getElementById('login-email').value.trim();
     const p = document.getElementById('password').value;
-    if(!u || !p){ state.loginError = 'Enter your username and password.'; render(); return; }
+    if(!u || !p){ state.loginError = 'Enter your email and password.'; render(); return; }
     state.busy = true; state.loginError = ''; state.loginNotice = ''; render();
     try{
-      const data = await api('/auth/login', { method:'POST', body:{ username:u, password:p } });
+      const data = await api('/auth/login', { method:'POST', body:{ email:u, password:p } });
       await finishSignIn(data);
     }catch(err){
       state.busy = false;
@@ -1272,10 +1272,6 @@ function renderLogin(){
 const REG_RULES = (function(){
   const EMAIL_RE = /^[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/;
   const NAME_RE = /^[a-zA-Z]+(?:(?:[ '-]|\. ?)[a-zA-Z]+)*\.?$/;
-  const USERNAME_RE = /^[a-z]+(?:[._][a-z]+)*$/;
-  const RESERVED = ['admin','administrator','root','superuser','sysadmin','system','support','help','helpdesk',
-    'info','contact','billing','security','moderator','owner','staff','team','official',
-    'certbench','api','www','mail','null','undefined','test','guest','anonymous'];
   const cleanName = (v) => v.trim().replace(/\s+/g, ' ');
   const cleanMobile = (v) => {
     let d = v.replace(/\D/g, '');
@@ -1315,24 +1311,12 @@ const REG_RULES = (function(){
       if(/^(\d)\1{9}$/.test(d)) return 'Enter a real mobile number.';
       return null;
     },
-    username(v){
-      const u = v.trim().toLowerCase();
-      if(!u) return 'Choose a username.';
-      if(/\d/.test(u)) return 'Username cannot contain numbers.';
-      if(u.length < 3 || u.length > 20) return 'Username must be 3-20 characters.';
-      if(!/^[a-z._]+$/.test(u)) return 'Username can only contain letters, dots and underscores (no spaces or symbols).';
-      if(!USERNAME_RE.test(u)) return 'Username must start and end with a letter, with no two dots/underscores in a row.';
-      if(RESERVED.indexOf(u) !== -1) return 'That username is reserved. Please choose another.';
-      return null;
-    },
-    password(p, username){
+    password(p){
       if(!p) return 'Choose a password.';
       if(p.length < 8) return 'Password must be at least 8 characters.';
       if(p.length > 64) return 'Password must be at most 64 characters.';
       if(/\s/.test(p)) return 'Password cannot contain spaces.';
       if(!/[a-z]/.test(p) || !/[A-Z]/.test(p) || !/[0-9]/.test(p) || !/[^a-zA-Z0-9]/.test(p)) return 'Password must include an uppercase letter, a lowercase letter, a number and a special character.';
-      const u = (username || '').trim().toLowerCase();
-      if(u.length >= 3 && p.toLowerCase().indexOf(u) !== -1) return 'Password must not contain your username.';
       return null;
     }
   };
@@ -1356,7 +1340,6 @@ function renderRegister(){
     { key:'name',     id:'reg-name',     label:'Full name',           type:'text',     auto:'name',         max:'80',  hint:'Letters, spaces, hyphens, apostrophes and dots.' },
     { key:'email',    id:'reg-email',    label:'Email address',       type:'email',    auto:'email',        max:'254' },
     { key:'mobile',   id:'reg-mobile',   label:'Mobile number (10 digits)', type:'tel', auto:'tel',         max:'10',  hint:'Indian mobile number starting with 6, 7, 8 or 9.' },
-    { key:'username', id:'reg-username', label:'Choose a username',   type:'text',     auto:'username',     max:'20',  hint:'3-20 letters. Dots or underscores allowed between letters. No numbers or spaces.' },
     { key:'password', id:'reg-password', label:'Choose a password',   type:'password', auto:'new-password', max:'64' },
     { key:'confirm',  id:'reg-confirm',  label:'Confirm password',    type:'password', auto:'new-password', max:'64' }
   ];
@@ -1397,8 +1380,6 @@ function renderRegister(){
     const input = el('input',{id:f.id, name:f.key, type:f.type, autocomplete:f.auto, maxlength:f.max,
       'aria-describedby': (f.hint ? hintId + ' ' : '') + errId});
     input.value = draft.values[f.key] || '';
-    if(f.key === 'username') input.setAttribute('autocapitalize', 'none');
-    if(f.key === 'username') input.setAttribute('spellcheck', 'false');
     const errEl = el('div',{class:'field-error', id:errId, role:'alert'},[]);
     inputs[f.key] = input; errEls[f.key] = errEl;
     form.appendChild(el('div',{class:'field', 'data-field':f.key},[
@@ -1430,8 +1411,7 @@ function renderRegister(){
       case 'name': return REG_RULES.name(v);
       case 'email': return REG_RULES.email(v);
       case 'mobile': return REG_RULES.mobile(v);
-      case 'username': return REG_RULES.username(v);
-      case 'password': return REG_RULES.password(v, inputs.username.value);
+      case 'password': return REG_RULES.password(v);
       case 'confirm':
         if(!v) return 'Confirm your password.';
         return v === inputs.password.value ? null : 'Passwords do not match.';
@@ -1454,7 +1434,6 @@ function renderRegister(){
       // Once a field has been left, re-check it live so the error clears as soon as it's fixed.
       if(draft.touched[f.key]) showError(f.key, validateField(f.key));
       if(f.key === 'password' && draft.touched.confirm) showError('confirm', validateField('confirm'));
-      if(f.key === 'username' && draft.touched.password) showError('password', validateField('password'));
     });
     input.addEventListener('blur', ()=>{
       if(!input.value && !draft.touched[f.key]) return; // don't nag on an untouched empty field
@@ -1496,7 +1475,6 @@ function renderRegister(){
       name: REG_RULES.cleanName(inputs.name.value),
       email: inputs.email.value.trim(),
       mobile: REG_RULES.cleanMobile(inputs.mobile.value),
-      username: inputs.username.value.trim().toLowerCase(),
       password: inputs.password.value,
       accountType: draft.values.accountType
     };
@@ -1517,7 +1495,7 @@ function renderRegister(){
       render();
     }catch(err){
       state.busy = false;
-      // The server reports per-field problems (e.g. username already taken); show them on the fields.
+      // The server reports per-field problems (e.g. email already registered); show them on the fields.
       if(err.fields) Object.keys(err.fields).forEach(k=>{ draft.errors[k] = err.fields[k]; draft.touched[k] = true; });
       state.registerError = err.message || 'Could not create your account.';
       render();
@@ -3077,7 +3055,7 @@ function render(){
   const cu = state.currentUser;
   if(cu && !cu.accountType && !cu.isAdmin && state.screen === 'select') root.appendChild(renderAccountTypePrompt());
 
-  if(state.screen === 'login'){ const f=document.getElementById('username'); if(f) f.focus(); }
+  if(state.screen === 'login'){ const f=document.getElementById('login-email'); if(f) f.focus(); }
   else if(state.screen === 'register'){ const f=document.getElementById('reg-name'); if(f) f.focus(); }
   else if(state.screen === 'forgot'){ const f=document.getElementById('forgot-email'); if(f) f.focus(); }
   else if(state.screen === 'reset'){ const f=document.getElementById('reset-code'); if(f) f.focus(); }

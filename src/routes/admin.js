@@ -9,6 +9,7 @@ const reviews = require('../reviews');
 const photos = require('../photos');
 const Sections = require('../sections');
 const Audience = require('../audience');
+const { autoUsername } = require('../auto-username');
 
 const router = express.Router();
 router.use(requireAdmin);          // every route below needs a logged-in admin (checked in the database each time)
@@ -527,7 +528,9 @@ function validateUserFields(body, current){
       else values.mobile = mobile;
     }
   }
-  if(want('username', V.clean.username)){
+  // New accounts get a username made from their email when none is typed (people sign in with email).
+  const autoName = current === null && (typeof b.username !== 'string' || !b.username.trim());
+  if(!autoName && want('username', V.clean.username)){
     const e = V.checkUsername(b.username);
     if(e) fields.username = e;
     else{
@@ -544,7 +547,7 @@ function validateUserFields(body, current){
     else if(current === null || t !== (current.account_type || null)) values.account_type = t;
   }
   if(current === null){
-    const e = V.checkPassword(b.password, typeof b.username === 'string' ? b.username : ''); if(e) fields.password = e;
+    const e = V.checkPassword(b.password, autoName ? '' : b.username); if(e) fields.password = e;
   }
   return { fields, values };
 }
@@ -588,6 +591,7 @@ router.post('/users', (req, res) => {
   const { fields, values } = validateUserFields(req.body, null);
   if(Object.keys(fields).length) return fail(res, 400, 'Please fix the highlighted fields.', { fields });
   const hash = bcrypt.hashSync(String(req.body.password), 10);
+  if(!values.username) values.username = autoUsername(values.email);
   let info;
   try{
     info = db.prepare('INSERT INTO users (name, email, mobile, username, password_hash, account_type) VALUES (?, ?, ?, ?, ?, ?)')
@@ -621,7 +625,7 @@ router.put('/users/:id', (req, res) => {
 router.post('/users/:id/password', (req, res) => {
   const u = loadUser(req, res); if(!u) return;
   if(isSelf(req, u)) return fail(res, 400, 'To change your own password, sign out and use "Forgot password?" on the sign-in page.');
-  const e = V.checkPassword((req.body || {}).password, u.username);
+  const e = V.checkPassword((req.body || {}).password);
   if(e) return fail(res, 400, e, { fields: { password: e } });
   db.prepare('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?').run(bcrypt.hashSync(String(req.body.password), 10), u.id);
   audit(req, 'user.password', '@' + u.username);

@@ -84,9 +84,9 @@ test('after signing out, Back shows the sign-in screen, not the dashboard', asyn
   await page.waitForSelector('button:has-text("Start this set")');
   await page.click('.user-chip');
   await page.click('.account-item:has-text("Sign out")');
-  await page.waitForSelector('#username');
+  await page.waitForSelector('#login-email');
   await page.goBack();
-  await page.waitForSelector('#username');
+  await page.waitForSelector('#login-email');
   assert.equal(await page.isVisible(dashboard), false);
   assert.equal(await page.isVisible('button:has-text("Start this set")'), false);
   await ctx.close();
@@ -97,11 +97,11 @@ test('after signing in, Back does not show the sign-in or sign-up screens again'
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
   await page.goto(srv.base + '/#login');
-  await page.waitForSelector('#username');
+  await page.waitForSelector('#login-email');
   await page.click('.link-btn:has-text("Create an account")');
   await page.waitForSelector('#reg-name');
   await page.click('.link-btn:has-text("Sign in")');
-  await page.fill('#username', u.username);
+  await page.fill('#login-email', u.email);
   await page.fill('#password', u.password);
   await page.click('button:has-text("Sign in")');
   await page.waitForSelector(dashboard);
@@ -109,7 +109,7 @@ test('after signing in, Back does not show the sign-in or sign-up screens again'
   await page.waitForTimeout(300);
   assert.ok(await page.isVisible(dashboard));
   assert.equal(await page.isVisible('#reg-name'), false);
-  assert.equal(await page.isVisible('#username'), false);
+  assert.equal(await page.isVisible('#login-email'), false);
   await ctx.close();
 });
 
@@ -119,7 +119,7 @@ test('a login that ends while the site is open goes straight to sign-in with a n
   srv.sql('UPDATE users SET token_version = token_version + 1 WHERE username = ?', u.username);
   await page.click('button:has-text("Choose a practice set")');
   await page.waitForSelector('.login-notice:has-text("Your session has ended")');
-  assert.ok(await page.isVisible('#username'));
+  assert.ok(await page.isVisible('#login-email'));
   assert.equal(dialogs, 0, 'no error pop-up');
   assert.equal(await page.evaluate(() => localStorage.getItem('certbench-token')), null);
   await ctx.close();
@@ -143,8 +143,8 @@ test('admin panel warns after 28 idle minutes and signs out at 30', async () => 
   // Sign in again from there and come straight back to the admin panel.
   const { u } = await account({ admin: true });
   await page.click('a:has-text("Go to sign in")');
-  await page.waitForSelector('#username');
-  await page.fill('#username', u.username);
+  await page.waitForSelector('#login-email');
+  await page.fill('#login-email', u.email);
   await page.fill('#password', u.password);
   await page.click('button:has-text("Sign in")');
   await page.waitForURL(/admin\.html/);

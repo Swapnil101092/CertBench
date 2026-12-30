@@ -1015,19 +1015,20 @@ function userFormFields(u, creating){
     name: el('input', { class: 'adm-input', type: 'text', maxlength: '80', value: u ? u.name : '' }),
     email: el('input', { class: 'adm-input', type: 'email', maxlength: '254', value: u ? u.email : '' }),
     mobile: el('input', { class: 'adm-input', type: 'tel', maxlength: '14', value: u ? u.mobile : '' }),
-    // New accounts: 3-20 letters. Editing allows up to 32 so older usernames still fit.
-    username: el('input', { class: 'adm-input', type: 'text', maxlength: creating ? '20' : '32', value: u ? u.username : '' }),
     accountType: audienceSelect(u ? u.accountType : '', true)
   };
+  // People sign in with their email. New accounts get a username made from it; editing still allows
+  // changing it (up to 32 so older usernames fit).
+  if(!creating) inputs.username = el('input', { class: 'adm-input', type: 'text', maxlength: '32', value: u.username });
   if(creating) inputs.password = el('input', { class: 'adm-input', type: 'text', maxlength: '64', autocomplete: 'new-password', value: '' });
   function f(key, label, hint){
     return el('div', { class: 'adm-field' }, [ el('label', {}, [label, inputs[key]]), hint ? el('div', { class: 'adm-hint' }, [hint]) : null, el('div', { class: 'adm-err', 'data-for': key }) ]);
   }
   var node = el('div', { class: 'adm-form' }, [
-    el('div', { class: 'adm-grid2' }, [ f('name', 'Full name'), f('username', 'Username', 'Used to sign in. 3-20 letters; single dots or underscores between letters. No numbers.') ]),
-    el('div', { class: 'adm-grid2' }, [ f('email', 'Email', 'Login codes are sent here.'), f('mobile', 'Mobile (10 digits)') ]),
+    creating ? f('name', 'Full name') : el('div', { class: 'adm-grid2' }, [ f('name', 'Full name'), f('username', 'Username', 'Shown in this panel only. 3-20 letters; single dots or underscores between letters. No numbers.') ]),
+    el('div', { class: 'adm-grid2' }, [ f('email', 'Email', 'Used to sign in. Login codes are sent here.'), f('mobile', 'Mobile (10 digits)') ]),
     f('accountType', 'Account type', 'Decides which certificates they see. Not chosen = they are asked on their next sign-in.'),
-    creating ? f('password', 'Starting password', '8-64 characters with an uppercase letter, a lowercase letter, a number and a special character; must not contain the username. Share it with them privately; they can change it later with “Forgot password?”.') : null
+    creating ? f('password', 'Starting password', '8-64 characters with an uppercase letter, a lowercase letter, a number and a special character. Share it with them privately; they can change it later with “Forgot password?”.') : null
   ]);
   return {
     node: node,
@@ -1135,7 +1136,7 @@ function viewUser(){
       } }, ['Set new password'])
     ]),
     pwErr,
-    el('p', { class: 'adm-hint' }, ['8-64 characters with an uppercase letter, a lowercase letter, a number and a special character; no spaces; must not contain their username.']),
+    el('p', { class: 'adm-hint' }, ['8-64 characters with an uppercase letter, a lowercase letter, a number and a special character; no spaces.']),
     el('div', { class: 'adm-actions' }, [
       el('button', { class: 'btn btn-ghost', type: 'button', onclick: function(){
         if(!window.confirm('Sign ' + u.name + ' out on every device? Their password stays the same.')) return;
