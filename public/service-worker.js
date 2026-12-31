@@ -3,7 +3,7 @@
 // (/api/*) are always fetched fresh from the network; they're never cached,
 // since exam data, auth, and payments must always be live and correct.
 
-const CACHE_NAME = 'certbench-shell-v30';
+const CACHE_NAME = 'certbench-shell-v31';
 const SHELL_FILES = [
   '/',
   '/index.html',
@@ -12,6 +12,8 @@ const SHELL_FILES = [
   '/visitor-counter.js',
   '/visitor-counter.css',
   '/cart.css',
+  '/chat-widget.js',
+  '/chat-widget.css',
   '/styles.css',
   '/manifest.json',
   '/favicon.png',

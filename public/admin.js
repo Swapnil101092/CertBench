@@ -1272,6 +1272,8 @@ function viewSettings(){
   var showEmail = el('input', { type: 'checkbox', checked: s.contactShowEmail });
   var alertOn = el('input', { type: 'checkbox', checked: s.signupAlertEnabled });
   var alertEmail = el('input', { class: 'adm-input', type: 'text', maxlength: '254', value: s.signupAlertEmail || '', placeholder: 'Leave blank to use your admin account email' });
+  var chatOn = el('input', { type: 'checkbox', checked: s.chatEnabled });
+  var chatLimit = el('input', { class: 'adm-input adm-input-short', type: 'number', min: '1', max: '200', step: '1', value: String(s.chatDailyLimit || 20) });
   var contactFields = el('div', {});
   function syncContact(){ contactFields.classList.toggle('adm-dimmed', !contactOn.checked); }
   contactOn.addEventListener('change', syncContact);
@@ -1287,6 +1289,12 @@ function viewSettings(){
     el('h2', {}, ['New sign-up alerts']),
     el('label', { class: 'adm-check' }, [alertOn, ' Email me each time someone creates an account']),
     el('div', { class: 'adm-field' }, [ el('label', {}, ['Send alerts to', alertEmail]), el('div', { class: 'adm-hint' }, ['Blank = every admin: the ADMIN_EMAILS setting on your host plus every admin account’s email. The alert shows the new person’s name, username, email, mobile and account type.']), err('signupAlertEmail') ]),
+    el('h2', {}, ['Chat helper']),
+    el('label', { class: 'adm-check' }, [chatOn, ' Show the “Ask CertBench” chat bubble on the home page and the exam dashboard']),
+    el('p', { class: 'adm-hint adm-chat-status' }, [ s.chatAi
+      ? 'AI answers are ON (your ANTHROPIC_API_KEY is set). AI answers today: ' + (s.chatAiAnswersToday || 0) + '. After a visitor’s daily limit, the bubble answers from the free FAQ.'
+      : 'Free FAQ mode: the bubble answers common questions from a fixed list and costs nothing. To turn on AI answers, add ANTHROPIC_API_KEY in your host’s variables (Railway → Variables) and redeploy.' ]),
+    el('div', { class: 'adm-field' }, [ el('label', {}, ['AI answers per visitor per day', chatLimit]), el('div', { class: 'adm-hint' }, ['Keeps the AI bill small. 20 is plenty for normal questions. The whole site also stops using AI after 1,500 answers in a day.']), err('chatDailyLimit') ]),
     el('h2', {}, ['Contact us panel']),
     el('p', { class: 'adm-hint' }, ['Shown next to the About Us section on the home page.']),
     el('label', { class: 'adm-check' }, [contactOn, ' Show the Contact us panel (and the Contact links in the menu and footer)']),
@@ -1311,7 +1319,8 @@ function viewSettings(){
           contactEnabled: contactOn.checked, contactShowAddress: showAddress.checked, contactShowPhone: showPhone.checked, contactShowEmail: showEmail.checked,
           contactTitle: cTitle.value, contactIntro: cIntro.value,
           contactAddress: address.value, contactPhone: phone.value, contactEmail: email.value,
-          signupAlertEnabled: alertOn.checked, signupAlertEmail: alertEmail.value
+          signupAlertEnabled: alertOn.checked, signupAlertEmail: alertEmail.value,
+          chatEnabled: chatOn.checked, chatDailyLimit: Number(chatLimit.value)
         } }).then(function(d){
           S.settings = d.settings; toast('Saved. The website shows the change immediately.', 'ok');
         }).catch(function(e){
