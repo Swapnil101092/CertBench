@@ -25,7 +25,9 @@ const DEFAULTS = {
   all_free: '0',                     // 1 = every certificate is free; each exam keeps its saved price
   all_sets_open: '1',                // 1 = every practice set of every exam is open from the start
   signup_alert_enabled: '1',         // 1 = email the admin(s) each time someone creates an account
-  signup_alert_email: ''             // blank = every admin: ADMIN_EMAILS + admin accounts
+  signup_alert_email: '',            // blank = every admin: ADMIN_EMAILS + admin accounts
+  chat_enabled: '1',                 // 1 = "Ask CertBench" chat bubble on the home page and dashboard
+  chat_daily_limit: '20'             // AI answers per visitor per day (after that: free FAQ answers)
 };
 
 const EMAIL_RE = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
@@ -61,6 +63,10 @@ function getForAdmin(){
     allSetsOpen: r.all_sets_open === '1',
     signupAlertEnabled: r.signup_alert_enabled === '1',
     signupAlertEmail: r.signup_alert_email,
+    chatEnabled: r.chat_enabled === '1',
+    chatDailyLimit: Number(r.chat_daily_limit) || 20,
+    chatAi: require('./chat').aiConfigured(),
+    chatAiAnswersToday: require('./chat').aiAnswersToday(),
     defaults: { aboutText: DEFAULT_ABOUT }
   };
 }
@@ -83,6 +89,7 @@ function getPublic(){
     visitorCounter: { enabled: r.visitor_counter_enabled === '1' },
     allSetsOpen: r.all_sets_open === '1',
     learners: learnersShown(),
+    chat: { enabled: r.chat_enabled === '1', ai: r.chat_enabled === '1' && require('./chat').aiConfigured() },
     about: aboutSource.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean),
     aboutPhotos: photos.list().map(p => ({ id: p.id, caption: p.caption, url: p.url })),
     // Hidden details are left out entirely, not just hidden by the page.
@@ -122,6 +129,15 @@ function validate(input){
     if(v === null) errors.signupAlertEmail = 'Must be text.';
     else if(v && (v.length > 254 || !EMAIL_RE.test(v))) errors.signupAlertEmail = 'Enter a valid email address, or leave it blank to use the admin accounts.';
     else clean.signup_alert_email = v;
+  }
+  if('chatEnabled' in input){
+    if(typeof input.chatEnabled !== 'boolean') errors.chatEnabled = 'Must be on or off.';
+    else clean.chat_enabled = input.chatEnabled ? '1' : '0';
+  }
+  if('chatDailyLimit' in input){
+    const n = Number(input.chatDailyLimit);
+    if(!Number.isInteger(n) || n < 1 || n > 200) errors.chatDailyLimit = 'Enter a whole number from 1 to 200.';
+    else clean.chat_daily_limit = String(n);
   }
   if('visitorCounterEnabled' in input){
     if(typeof input.visitorCounterEnabled !== 'boolean') errors.visitorCounterEnabled = 'Must be on or off.';
@@ -200,6 +216,9 @@ function setsOpen(exam){
   return !!exam.sets_unlocked || allSetsOpen();
 }
 
+function chatEnabled(){ return getRaw().chat_enabled === '1'; }
+function chatDailyLimit(){ return Number(getRaw().chat_daily_limit) || 20; }
+
 // Where "new sign-up" alerts go: [] when switched off.
 function signupAlertRecipients(){
   const r = getRaw();
@@ -212,4 +231,4 @@ function signupAlertRecipients(){
   return all.filter(e => { const k = e.trim().toLowerCase(); if(seen.has(k)) return false; seen.add(k); return true; });
 }
 
-module.exports = { signupAlertRecipients, allFree, pricePaise, allSetsOpen, setsOpen, getForAdmin, getPublic, validate, save, DEFAULTS };
+module.exports = { chatEnabled, chatDailyLimit, signupAlertRecipients, allFree, pricePaise, allSetsOpen, setsOpen, getForAdmin, getPublic, validate, save, DEFAULTS };

@@ -3152,6 +3152,9 @@ function render(){
     container.appendChild(el('footer',{class:'app-foot'},['CertBench — practice mock exams. Not affiliated with Microsoft, AWS, or the Cloud Native Computing Foundation.']));
   }
   root.appendChild(container);
+  // The chat helper (chat-widget.js) lives outside #root and shows itself only on some screens.
+  window.certbenchScreen = { screen: state.screen, signedIn: !!state.currentUser };
+  try{ document.dispatchEvent(new CustomEvent('certbench:screen', { detail: window.certbenchScreen })); }catch(e){}
   if(screenChanged) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   const cu = state.currentUser;
   if(cu && !cu.accountType && !cu.isAdmin && state.screen === 'select') root.appendChild(renderAccountTypePrompt());

@@ -11,6 +11,7 @@ const adminRoutes = require('./src/routes/admin');
 const settingsRoutes = require('./src/routes/settings');
 const reviewRoutes = require('./src/routes/reviews');
 const visitRoutes = require('./src/routes/visits');
+const chatRoutes = require('./src/routes/chat');
 const Share = require('./src/share');
 
 const app = express();
@@ -77,6 +78,7 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/reviews', reviewRoutes);
 app.use('/api/visits', visitRoutes);
+app.use('/api/chat', chatRoutes);
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 
@@ -169,6 +171,8 @@ app.listen(PORT, () => {
     if(payments.devPaymentsAllowed()) console.warn('[PAYMENTS] Razorpay keys are not set: paid exams unlock for free (dev checkout). Never run a live site like this.');
     else console.error('[PAYMENTS] Razorpay keys are not set: paid exams cannot be bought until RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are added.');
   }
+  if(require('./src/chat').aiConfigured()) console.log('[CHAT] Chat helper answers with AI (' + require('./src/chat').MODEL + ').');
+  else console.log('[CHAT] ANTHROPIC_API_KEY is not set: the chat helper answers from the free FAQ only.');
   // Mobile numbers are verified by SMS at sign-up only when SMS is set up.
   if(require('./src/sms').isConfigured()) console.log('[SMS] Mobile verification at sign-up is ON (Brevo SMS, sender ' + process.env.SMS_SENDER + ').');
   else console.warn('[SMS] SMS_SENDER is not set: sign-up verifies the email only, not the mobile number.');
