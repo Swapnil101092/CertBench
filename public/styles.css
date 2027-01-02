@@ -1085,3 +1085,27 @@ footer.app-foot{ text-align:center; padding:1.75rem 1.5rem; color:var(--text-fai
   .my-progress-resume .btn{ width:100%; }
   .my-progress-stat b{ font-size:1.2rem; }
 }
+
+/* ---- Plans (pay per test / passes) ---- */
+.price-tag{ display:inline-flex; align-items:baseline; gap:.4em; }
+.price-was{ color:var(--text-dim); font-weight:500; opacity:.8; }
+.plans{ margin:1.5rem 0 2rem; }
+.select-wrap .plans .section-head{ margin-bottom:1.25rem; }
+.select-wrap .plans .section-title{ font-size:1.4rem; }
+.plans-grid{ display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:1rem; }
+.plan-card{ position:relative; display:flex; flex-direction:column; gap:.75rem; padding:1.35rem 1.25rem; border:1px solid var(--panel-border); border-radius:16px; background:var(--panel); }
+.plan-card.best{ border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset; }
+.plan-flag{ position:absolute; top:-.7rem; right:1rem; background:var(--accent); color:#fff; font-size:.72rem; font-weight:700; padding:.25em .7em; border-radius:999px; }
+.plan-card h3{ margin:0; font-size:1.05rem; }
+.plan-price{ font-size:1.6rem; }
+.plan-price .price-was{ font-size:1rem; }
+.plan-per{ font-size:.85rem; color:var(--text-dim); }
+.plan-points{ margin:0; padding-left:1.1rem; color:var(--text-dim); font-size:.88rem; display:grid; gap:.3rem; flex:1; }
+.plan-card .btn{ width:100%; justify-content:center; }
+.plan-hint{ margin:0; font-size:.85rem; color:var(--text-dim); }
+.pass-active, .plan-notice{ display:flex; align-items:center; gap:.4em; flex-wrap:wrap; margin:0 0 1rem; padding:.7rem 1rem; border-radius:12px; background:var(--success-soft); color:var(--success); font-size:.92rem; }
+.plan-error{ margin:0 0 1rem; }
+.pass-active{ flex-direction:column; align-items:flex-start; gap:.3rem; }
+.pass-active > span{ display:inline-flex; flex-wrap:wrap; align-items:center; gap:.3em; }
+.pass-link{ color:var(--success); font-weight:600; text-decoration:underline; }
+.select-wrap > .pass-active{ margin:0 0 1.25rem; max-width:880px; }

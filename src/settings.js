@@ -201,9 +201,13 @@ async function allFree(){
   const row = await db.prepare("SELECT value FROM settings WHERE name = 'all_free'").get();
   return !!row && row.value === '1';
 }
-// The price a student pays right now, in paise.
+// The price a student pays right now for one certificate, in paise. An exam with a saved price of 0 is
+// free; any other exam costs the per-test plan's price (Admin → Plans), or its own saved price if
+// that plan is switched off.
 async function pricePaise(exam){
-  return (await allFree()) ? 0 : exam.price_inr_paise;
+  if((await allFree()) || !(exam.price_inr_paise > 0)) return 0;
+  const single = await require('./plans').single();
+  return single ? single.pricePaise : exam.price_inr_paise;
 }
 
 // "Open all practice sets for every exam": while on (the default), nobody has to pass Set N to

@@ -36,7 +36,10 @@ model User {
   enrollments Enrollment[]
   cartOrders  CartOrder[]
   review      Review?
+  passes      Pass[]
+  payments    Payment[]
 
+  @@unique([email], map: "idx_users_email")
   @@index([lastSeenAt], map: "idx_users_last_seen")
   @@index([mobile], map: "idx_users_mobile")
   @@map("users")
@@ -194,6 +197,8 @@ model Enrollment {
   devMode          Int       @default(0) @map("dev_mode")
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   paidAt           DateTime? @map("paid_at") @db.Timestamptz(3)
+  // When a per-test purchase stops giving access. NULL = never (purchases made before plans existed).
+  expiresAt        DateTime? @map("expires_at") @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   exam Exam @relation(fields: [examId], references: [id], onDelete: Cascade)
@@ -300,4 +305,85 @@ model ChatUsage {
 
   @@id([day, who])
   @@map("chat_usage")
+}
+
+// ---------------------------------------------------------------- plans and payments
+
+// What can be bought. code "single" is the per-test price (one certificate for `days` days);
+// the others are passes: every certificate for the account's type, for `days` days.
+// Prices are edited in the admin panel; a plan that is not active is not offered.
+model Plan {
+  code              String   @id                        // single | quarterly | half_yearly | yearly
+  name              String
+  kind              String                              // exam | pass
+  pricePaise        Int      @map("price_paise")
+  comparePaise      Int?     @map("compare_paise")       // shown struck through next to the price
+  days              Int
+  active            Int      @default(1)
+  sortOrder         Int      @default(0) @map("sort_order")
+  updatedAt         DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  passes   Pass[]
+  payments Payment[]
+
+  @@map("plans")
+}
+
+// A pass someone bought: every certificate for their account type from starts_at to expires_at.
+// A pass bought while another is still running starts when that one ends.
+model Pass {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  planCode  String   @map("plan_code")
+  paymentId Int?     @unique @map("payment_id")
+  startsAt  DateTime @map("starts_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  status    String   @default("active")                // active | refunded | cancelled
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan    Plan     @relation(fields: [planCode], references: [code])
+  payment Payment? @relation(fields: [paymentId], references: [id])
+
+  @@index([userId, expiresAt], map: "idx_passes_user_expires")
+  @@map("passes")
+}
+
+// One Razorpay order for a pass (per-test and cart purchases keep using enrollments / cart_orders).
+model Payment {
+  id               Int       @id @default(autoincrement())
+  userId           Int       @map("user_id")
+  planCode         String    @map("plan_code")
+  amountPaise      Int       @map("amount_paise")
+  currency         String    @default("INR")
+  gatewayOrderId   String    @unique @map("gateway_order_id")
+  gatewayPaymentId String?   @map("gateway_payment_id")
+  status           String    @default("created")        // created | paid | failed | refunded
+  method           String?                              // upi | card | netbanking | ... (from Razorpay)
+  devMode          Int       @default(0) @map("dev_mode")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  paidAt           DateTime? @map("paid_at") @db.Timestamptz(3)
+  refundedAt       DateTime? @map("refunded_at") @db.Timestamptz(3)
+
+  user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan Plan  @relation(fields: [planCode], references: [code])
+  pass Pass?
+
+  @@index([userId], map: "idx_payments_user")
+  @@index([status, createdAt], map: "idx_payments_status")
+  @@map("payments")
+}
+
+// Every Razorpay webhook received, kept once per event id, so a repeated delivery changes nothing.
+model PaymentEvent {
+  eventId     String    @id @map("event_id")
+  type        String
+  orderId     String?   @map("order_id")
+  payload     Json
+  receivedAt  DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+  processedAt DateTime? @map("processed_at") @db.Timestamptz(3)
+  result      String?                                   // what it did, or the error
+
+  @@index([orderId], map: "idx_payment_events_order")
+  @@map("payment_events")
 }

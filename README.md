@@ -98,6 +98,36 @@ To take real payments:
 Payment verification happens server-side (`src/routes/payments.js`) via HMAC signature
 check — the client can't fake a successful payment.
 
+### Plans and passes
+
+What students can buy is set in **Admin → Plans & payments** (table `plans`):
+
+| Plan | Price | Gives |
+|---|---|---|
+| Pay per test | ₹99 (₹499 shown struck through) | one certificate for 60 days |
+| Quarterly | ₹199 | every certificate for the account type, 90 days |
+| Half-yearly | ₹399 | every certificate for the account type, 180 days |
+| Yearly | ₹599 | every certificate for the account type, 365 days |
+
+Everything is paid once; nothing renews by itself. An exam with a saved price of 0 stays free;
+every other exam sells at the Pay per test price (if that plan is switched off, at its own saved
+price, with no end date). A pass bought while another is running starts when that one ends.
+Purchases made before plans existed have no end date and stay open for good. While "Make all
+certificates free" is on, nothing is on sale. Access rules live in `src/access.js`.
+
+### Razorpay webhook (set this up before taking real payments)
+
+Without it, a payment only counts when the student's browser reports back after Checkout, so
+someone who closes the tab at the wrong moment pays without getting access.
+
+1. Razorpay Dashboard → Accounts & Settings → Webhooks → Add new webhook.
+2. URL: `https://<your site>/api/payments/webhook`. Secret: a long random string.
+   Events: `payment.captured`, `order.paid`, `payment.failed`.
+3. Put the same secret in `RAZORPAY_WEBHOOK_SECRET` on the server and redeploy.
+
+Each event is checked against its signature, stored once in `payment_events`, and grants access
+only if the amount matches the order. Admin → Plans & payments shows the last event received.
+
 ## 2c. Practice sets
 
 Each exam now has 5 separate practice sets (30 questions each), drawn from a larger shared

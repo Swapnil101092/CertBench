@@ -38,6 +38,6 @@ test('admin certificates: the all-free switch turns on and off and keeps prices'
 
   await page.locator('label:has-text("Make all certificates free") input').uncheck();
   await page.waitForSelector('.adm-allfree-on', { state: 'detached' });
-  assert.ok((await srv.api('/exams')).data.exams.find(e => e.slug === 'aws').price_inr_paise === 49900);
+  assert.ok((await srv.api('/exams')).data.exams.find(e => e.slug === 'aws').price_inr_paise === 9900, 'the per-test price is back');
   await ctx.close();
 });

@@ -6,19 +6,12 @@ const Sections = require('../sections');
 const Audience = require('../audience');
 const Marking = require('../marking');
 const Settings = require('../settings');
+const Access = require('../access');
+const Plans = require('../plans');
 
 const router = express.Router();
 const SET_COUNT = 5;
 
-function requiresEnrollment(exam){
-  return Settings.pricePaise(exam).then(p => p > 0);
-}
-
-async function hasPaidEnrollment(userId, examId){
-  return !!(await db.prepare(`
-    SELECT 1 FROM enrollments WHERE user_id = ? AND exam_id = ? AND status = 'paid'
-  `).get(userId, examId));
-}
 
 // ---- GET /api/exams  (public catalogue; includes "enrolled" per exam if logged in) ----
 router.get('/', optionalAuth, async (req, res) => {
@@ -34,27 +27,38 @@ router.get('/', optionalAuth, async (req, res) => {
     ORDER BY e.id
   `).all());
 
-  let enrolledSlugs = new Set();
-  if(req.userId){
-    const rows = (await db.prepare(`
-      SELECT e.slug FROM enrollments en JOIN exams e ON e.id = en.exam_id
-      WHERE en.user_id = ? AND en.status = 'paid'
-    `).all(req.userId));
-    enrolledSlugs = new Set(rows.map(r => r.slug));
-  }
+  // Bought certificates (still running) and any pass running now.
+  const bought = await Access.boughtExams(req.userId);
+  const pass = await Access.activePass(req.userId);
 
   // Students and IT Professionals each see their own certificates (plus any they've already bought).
   const viewer = await Audience.viewerAudience(req.userId);
   const allFree = await Settings.allFree();
-  res.json({
-    audience: viewer,
-    exams: exams.filter(e => !viewer || e.audience === viewer || enrolledSlugs.has(e.slug)).map(e => ({
+  const single = await Plans.single();
+  const out = [];
+  for(const e of exams){
+    const mine = !viewer || e.audience === viewer;
+    if(!mine && !bought.has(e.slug)) continue;
+    const price = await Settings.pricePaise(e);
+    // A pass covers every certificate for the account's own type.
+    const viaPass = !!pass && mine && price > 0;
+    out.push({
       ...e,
-      price_inr_paise: allFree ? 0 : e.price_inr_paise,
+      price_inr_paise: price,
+      // The struck-through "was" price next to the per-test price.
+      compare_paise: price > 0 && single && single.comparePaise > price ? single.comparePaise : null,
       sections: Sections.parse(e.sections),
       marking: Marking.parse(e.marking),
-      enrolled: enrolledSlugs.has(e.slug)
-    }))
+      enrolled: bought.has(e.slug) || viaPass,
+      access_until: bought.has(e.slug) ? (bought.get(e.slug) || null) : (viaPass ? pass.until : null),
+      via_pass: viaPass && !bought.has(e.slug)
+    });
+  }
+  res.json({
+    audience: viewer,
+    allFree,
+    pass: pass ? { plan: pass.plan_code, name: pass.name, until: pass.until } : null,
+    exams: out
   });
 });
 
@@ -66,8 +70,8 @@ router.get('/:slug/sets', requireAuth, async (req, res) => {
   if(!exam) return res.status(404).json({ error: 'Exam not found.' });
   if(!(await Audience.allowed(exam, req.userId))) return res.status(403).json({ error: Audience.deniedMessage(exam), audience: exam.audience });
 
-  if((await requiresEnrollment(exam)) && !(await hasPaidEnrollment(req.userId, exam.id))){
-    return res.status(402).json({ error: 'Please enroll and complete payment before accessing this exam.' });
+  if(!(await Access.canOpen(exam, req.userId))){
+    return res.status(402).json({ error: 'Buy this certificate or a pass to open its practice sets.' });
   }
 
   const counts = (await db.prepare(`
@@ -133,8 +137,8 @@ router.post('/:slug/start', requireAuth, startLimiter, async (req, res) => {
     return res.status(400).json({ error: `Choose a valid practice set (1-${SET_COUNT}).` });
   }
 
-  if((await requiresEnrollment(exam)) && !(await hasPaidEnrollment(req.userId, exam.id))){
-    return res.status(402).json({ error: 'Please enroll and complete payment before starting this exam.' });
+  if(!(await Access.canOpen(exam, req.userId))){
+    return res.status(402).json({ error: 'Buy this certificate or a pass to start this exam.' });
   }
 
   // Unless the admin opened every set (site-wide or for this exam), Set N needs a pass on Set N-1.

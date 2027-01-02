@@ -95,7 +95,7 @@ async function systemPrompt(){
     '',
     'How the site works:',
     '- Sign up with name, email, mobile and a password, and choose an account type: Student (entrance exams) or IT Professional (certifications). Each type sees its own exams. Sign in with email and password only. "Forgot password" on the sign-in page sends a reset code by email.',
-    f.allFree ? '- Right now every exam on CertBench is free.' : '- Some exams are paid. Add exams to the cart and pay once with Razorpay (UPI, cards, net banking). Free exams start straight away.',
+    f.allFree ? '- Right now every exam on CertBench is free.' : '- Paid exams: buy one certificate (pay per test, valid for a set number of days) or a pass (quarterly, half-yearly or yearly) for unlimited tests on every certificate for your account type. Pay once with Razorpay (UPI, cards, net banking); nothing renews by itself. Prices are in the Pricing section of the home page. Free exams start straight away.',
     f.setsOpen ? '- Every practice set of every exam is open from the start.' : '- Practice sets open in order: pass Set 1 to unlock Set 2, and so on (some exams open all sets).',
     '- Each set is timed. You can skip questions, mark them, jump around with the question palette and review before submitting. When time runs out, the set is submitted automatically.',
     '- Results show the score, pass or fail, and every question with the correct answer; many questions have an explanation ("Why"). History shows past attempts. Scores can be shared on WhatsApp, LinkedIn or X.',

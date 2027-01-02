@@ -10,6 +10,8 @@ const photos = require('../photos');
 const Sections = require('../sections');
 const Audience = require('../audience');
 const { autoUsername } = require('../auto-username');
+const Plans = require('../plans');
+const Access = require('../access');
 
 const router = express.Router();
 router.use(requireAdmin);          // every route below needs a logged-in admin (checked in the database each time)
@@ -478,11 +480,14 @@ function adminVia(u){
 async function describeUser(u){
   const paid = (await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount_paise), 0) AS total FROM enrollments WHERE user_id = ? AND status = 'paid' AND amount_paise > 0").get(u.id));
   const att = (await db.prepare('SELECT COUNT(*) AS n FROM attempts WHERE user_id = ? AND finished_at IS NOT NULL').get(u.id));
+  const passPaid = (await db.prepare("SELECT COALESCE(SUM(amount_paise), 0) AS total FROM payments WHERE user_id = ? AND status = 'paid'").get(u.id));
+  const pass = await Access.activePass(u.id);
   return {
     id: u.id, name: u.name, email: u.email, mobile: u.mobile, username: u.username, createdAt: u.created_at,
     isAdmin: isAdminUser(u), adminVia: adminVia(u),
     accountType: Audience.isAudience(u.account_type) ? u.account_type : null,
-    paidEnrollments: paid.n, paidTotalInr: paid.total / 100, attempts: att.n,
+    paidEnrollments: paid.n, paidTotalInr: (paid.total + passPaid.total) / 100, attempts: att.n,
+    pass: pass ? { plan: pass.plan_code, name: pass.name, until: pass.until } : null,
     lastSeenAt: u.last_seen_at || null,
     activeNow: !!u.last_seen_at && Date.parse(u.last_seen_at.replace(' ', 'T') + 'Z') >= Date.now() - ACTIVE_WINDOW_MINUTES * 60000
   };
@@ -577,14 +582,20 @@ router.get('/users', async (req, res) => {
 router.get('/users/:id', async (req, res) => {
   const u = (await loadUser(req, res)); if(!u) return;
   const enrollments = (await db.prepare(`
-    SELECT e.name AS exam, en.amount_paise, en.status, en.dev_mode, en.paid_at, en.gateway_payment_id
+    SELECT e.name AS exam, en.amount_paise, en.status, en.dev_mode, en.paid_at, en.expires_at, en.gateway_payment_id
     FROM enrollments en JOIN exams e ON e.id = en.exam_id WHERE en.user_id = ? ORDER BY en.id DESC
-  `).all(u.id)).map(r => ({ exam: r.exam, amountInr: r.amount_paise / 100, status: r.status, devMode: !!r.dev_mode, paidAt: r.paid_at, paymentId: r.gateway_payment_id }));
+  `).all(u.id)).map(r => ({ exam: r.exam, amountInr: r.amount_paise / 100, status: r.status, devMode: !!r.dev_mode, paidAt: r.paid_at, expiresAt: r.expires_at || null, paymentId: r.gateway_payment_id }));
+  const passes = (await db.prepare(`
+    SELECT p.id, pl.name, p.starts_at, p.expires_at, p.status, pay.amount_paise, pay.gateway_payment_id, pay.dev_mode
+    FROM passes p JOIN plans pl ON pl.code = p.plan_code LEFT JOIN payments pay ON pay.id = p.payment_id
+    WHERE p.user_id = ? ORDER BY p.starts_at DESC
+  `).all(u.id)).map(r => ({ id: r.id, plan: r.name, startsAt: r.starts_at, expiresAt: r.expires_at, status: r.status,
+    amountInr: (r.amount_paise || 0) / 100, paymentId: r.gateway_payment_id || null, devMode: !!r.dev_mode }));
   const attempts = (await db.prepare(`
     SELECT e.name AS exam, a.set_number, a.score_pct, a.passed, a.finished_at
     FROM attempts a JOIN exams e ON e.id = a.exam_id WHERE a.user_id = ? AND a.finished_at IS NOT NULL ORDER BY a.id DESC LIMIT 20
   `).all(u.id)).map(r => ({ exam: r.exam, set: r.set_number, scorePct: r.score_pct, passed: !!r.passed, finishedAt: r.finished_at }));
-  res.json({ user: (await describeUser(u)), enrollments, attempts, isSelf: isSelf(req, u) });
+  res.json({ user: (await describeUser(u)), enrollments, passes, attempts, isSelf: isSelf(req, u) });
 });
 
 router.post('/users', async (req, res) => {
@@ -747,11 +758,64 @@ router.delete('/reviews/:id', async (req, res) => {
   res.json((await reviews.listForAdmin(String(req.query.status || ''))));
 });
 
+// ---------------------------------------------------------------- plans and payments
+
+router.get('/plans', async (req, res) => {
+  res.json({ plans: await Plans.all(), allFree: await settings.allFree() });
+});
+
+// Body: any of { price, comparePrice, days, active, name } (prices in rupees).
+router.put('/plans/:code', async (req, res) => {
+  const before = await Plans.get(req.params.code);
+  const r = await Plans.update(req.params.code, req.body || {});
+  if(r.notFound) return fail(res, 404, 'Plan not found.');
+  if(r.errors) return fail(res, 400, 'Please fix the highlighted fields.', { fields: r.errors });
+  const p = r.plan;
+  (await audit(req, 'plan.update', `${p.code}: ₹${before.pricePaise / 100} → ₹${p.pricePaise / 100}, ${p.days} days, ${p.active ? 'on sale' : 'off'}`));
+  res.json({ plans: await Plans.all() });
+});
+
+// The latest payments of every kind (passes, carts, single certificates), newest first.
+router.get('/payments', async (req, res) => {
+  const status = ['paid', 'created', 'failed'].includes(req.query.status) ? req.query.status : null;
+  const rows = await db.prepare(`
+    SELECT * FROM (
+      SELECT 'pass' AS kind, p.id, p.user_id, pl.name AS what, p.amount_paise, p.status, p.gateway_order_id, p.gateway_payment_id, p.dev_mode, p.created_at, p.paid_at
+        FROM payments p JOIN plans pl ON pl.code = p.plan_code
+      UNION ALL
+      SELECT 'cart', c.id, c.user_id, (SELECT COUNT(*) FROM cart_order_items i WHERE i.cart_order_id = c.id)::text || ' certificate(s)',
+             c.amount_paise, c.status, c.gateway_order_id, c.gateway_payment_id, c.dev_mode, c.created_at, c.paid_at
+        FROM cart_orders c
+      UNION ALL
+      SELECT 'exam', en.id, en.user_id, e.name, en.amount_paise, en.status, en.gateway_order_id, en.gateway_payment_id, en.dev_mode, en.created_at, en.paid_at
+        FROM enrollments en JOIN exams e ON e.id = en.exam_id
+        WHERE en.amount_paise > 0 AND en.gateway_order_id NOT LIKE '%#%'
+    ) x ${status ? 'WHERE x.status = ?' : ''}
+    ORDER BY x.created_at DESC LIMIT 200`).all(...(status ? [status] : []));
+  const users = new Map();
+  for(const r of rows){
+    if(!users.has(r.user_id)) users.set(r.user_id, await db.prepare('SELECT id, name, email FROM users WHERE id = ?').get(r.user_id));
+  }
+  res.json({
+    payments: rows.map(r => {
+      const u = users.get(r.user_id);
+      return { kind: r.kind, id: r.id, user: u ? { id: u.id, name: u.name, email: u.email } : null, what: r.what,
+        amountInr: r.amount_paise / 100, status: r.status, orderId: r.gateway_order_id, paymentId: r.gateway_payment_id || null,
+        devMode: !!r.dev_mode, createdAt: r.created_at, paidAt: r.paid_at || null };
+    }),
+    webhook: {
+      configured: !!process.env.RAZORPAY_WEBHOOK_SECRET,
+      last: (await db.prepare('SELECT type, order_id, received_at, result FROM payment_events ORDER BY received_at DESC LIMIT 1').get()) || null
+    }
+  });
+});
+
 // ---------------------------------------------------------------- overview
 
 router.get('/overview', async (req, res) => {
   const one = (sql) => db.prepare(sql).get();
   const paid = await one("SELECT COUNT(*) AS n, COALESCE(SUM(amount_paise), 0) AS total FROM enrollments WHERE status = 'paid' AND amount_paise > 0");
+  const passPaid = await one("SELECT COUNT(*) AS n, COALESCE(SUM(amount_paise), 0) AS total FROM payments WHERE status = 'paid'");
   res.json({
     counts: {
       users: (await one('SELECT COUNT(*) AS n FROM users')).n,
@@ -761,7 +825,9 @@ router.get('/overview', async (req, res) => {
       questions: (await one('SELECT COUNT(*) AS n FROM questions WHERE active = 1')).n,
       attemptsCompleted: (await one('SELECT COUNT(*) AS n FROM attempts WHERE finished_at IS NOT NULL')).n,
       paidEnrollments: paid.n,
-      revenueInr: paid.total / 100,
+      passesSold: passPaid.n,
+      passesActive: (await one("SELECT COUNT(DISTINCT user_id) AS n FROM passes WHERE status = 'active' AND starts_at <= now() AND expires_at > now()")).n,
+      revenueInr: (paid.total + passPaid.total) / 100,
       reviewsPending: (await one("SELECT COUNT(*) AS n FROM reviews WHERE status = 'pending'")).n
     },
     activeWindowMinutes: ACTIVE_WINDOW_MINUTES,

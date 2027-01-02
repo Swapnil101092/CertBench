@@ -56,6 +56,8 @@ if(corsOrigins.length) app.use(cors({ origin: corsOrigins }));
 // Admin requests may carry a CSV of questions or an About Us photo, so they get a larger limit. This must come BEFORE
 // the general parser (which then skips bodies that are already parsed).
 app.use('/api/admin', express.json({ limit: '3mb' }));
+// Razorpay's webhook is signed over the exact bytes sent, so it gets the raw body (never parsed).
+app.post('/api/payments/webhook', express.raw({ type: () => true, limit: '1mb' }), require('./src/routes/webhook').webhook);
 app.use(express.json({ limit: '100kb' }));
 
 // Basic abuse protection on auth endpoints (login/OTP brute force, spam registration).
@@ -193,6 +195,7 @@ async function start(){
       console.warn('[ADMIN] Configure email, or use `npm run make-admin -- <username>` from a shell on the server.');
     }
     const payments = require('./src/payments');
+    if(payments.isConfigured() && !process.env.RAZORPAY_WEBHOOK_SECRET) console.warn('[PAYMENTS] RAZORPAY_WEBHOOK_SECRET is not set: payments are only confirmed when the browser reports back. Set up the Razorpay webhook (see README).');
     if(!payments.isConfigured()){
       if(payments.devPaymentsAllowed()) console.warn('[PAYMENTS] Razorpay keys are not set: paid exams unlock for free (dev checkout). Never run a live site like this.');
       else console.error('[PAYMENTS] Razorpay keys are not set: paid exams cannot be bought until RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are added.');

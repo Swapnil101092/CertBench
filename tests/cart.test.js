@@ -16,7 +16,7 @@ test.before(async () => {
   token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   const exams = (await srv.api('/exams', { token })).data.exams;
   slugs = exams.map(e => e.slug);
-  // Three paid exams (₹199, ₹299, ₹499) and one free one.
+  // Three paid exams and one free one. Every paid exam sells at the per-test plan's price (₹99).
   await srv.sql('UPDATE exams SET price_inr_paise = 19900 WHERE slug = ?', slugs[0]);
   await srv.sql('UPDATE exams SET price_inr_paise = 29900 WHERE slug = ?', slugs[1]);
   await srv.sql('UPDATE exams SET price_inr_paise = 49900 WHERE slug = ?', slugs[2]);
@@ -38,7 +38,8 @@ test('cart: one payment covers every certificate, total uses server prices, dupl
   const r = await checkout([slugs[0], slugs[1], slugs[0], slugs[2], 'no-such-exam', slugs[3]]);
   assert.equal(r.status, 200);
   assert.equal(r.data.devMode, true);
-  assert.equal(r.data.amountPaise, 19900 + 29900 + 49900);
+  assert.equal(r.data.amountPaise, 3 * 9900);
+  assert.ok(r.data.items.every(i => i.pricePaise === 9900));
   assert.deepEqual(r.data.items.map(i => i.slug).sort(), [slugs[0], slugs[1], slugs[2]].sort());
   assert.deepEqual(r.data.enrolledFree, [slugs[3]]);
   assert.deepEqual(r.data.unavailable, ['no-such-exam']);

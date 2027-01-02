@@ -24,7 +24,7 @@ const sets = () => srv.api('/exams/' + slug + '/sets', { token: student });
 
 test('all free: off by default, paid exam is locked', async () => {
   assert.equal((await srv.api('/admin/exams', { token: admin })).data.allFree, false);
-  assert.equal((await exam()).price_inr_paise, 49900);
+  assert.equal((await exam()).price_inr_paise, 9900, "per-test plan price");
   assert.equal((await sets()).status, 402);
 });
 
@@ -51,7 +51,7 @@ test('all free: on makes every exam free and open, without a lasting enrollment'
 
 test('all free: off brings the saved price back and locks the exam again', async () => {
   await setFree(false);
-  assert.equal((await exam()).price_inr_paise, 49900);
+  assert.equal((await exam()).price_inr_paise, 9900, "per-test plan price");
   assert.equal((await exam()).enrolled, false);
   assert.equal((await sets()).status, 402);
 });
