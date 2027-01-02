@@ -6,88 +6,92 @@ const Sections = require('../sections');
 const Audience = require('../audience');
 const Marking = require('../marking');
 const Settings = require('../settings');
+const Access = require('../access');
+const Plans = require('../plans');
 
 const router = express.Router();
 const SET_COUNT = 5;
 
-function requiresEnrollment(exam){
-  return Settings.pricePaise(exam) > 0;
-}
-
-function hasPaidEnrollment(userId, examId){
-  return !!db.prepare(`
-    SELECT 1 FROM enrollments WHERE user_id = ? AND exam_id = ? AND status = 'paid'
-  `).get(userId, examId);
-}
 
 // ---- GET /api/exams  (public catalogue; includes "enrolled" per exam if logged in) ----
-router.get('/', optionalAuth, (req, res) => {
-  const exams = db.prepare(`
+router.get('/', optionalAuth, async (req, res) => {
+  const exams = (await db.prepare(`
     SELECT e.id, e.slug, e.name, e.description, e.duration_minutes, e.pass_pct, e.color, e.short_label,
            e.price_inr_paise, e.sections, e.audience, e.marking,
            (SELECT COALESCE(MAX(c), 0) FROM (
               SELECT COUNT(*) AS c FROM questions WHERE exam_id = e.id AND active = 1 GROUP BY set_number
-           )) AS question_count,
+           ) per_set) AS question_count,
            (SELECT COUNT(DISTINCT set_number) FROM questions WHERE exam_id = e.id AND active = 1) AS set_count
     FROM exams e
     WHERE e.active = 1
     ORDER BY e.id
-  `).all();
+  `).all());
 
-  let enrolledSlugs = new Set();
-  if(req.userId){
-    const rows = db.prepare(`
-      SELECT e.slug FROM enrollments en JOIN exams e ON e.id = en.exam_id
-      WHERE en.user_id = ? AND en.status = 'paid'
-    `).all(req.userId);
-    enrolledSlugs = new Set(rows.map(r => r.slug));
-  }
+  // Bought certificates (still running) and any pass running now.
+  const bought = await Access.boughtExams(req.userId);
+  const pass = await Access.activePass(req.userId);
 
   // Students and IT Professionals each see their own certificates (plus any they've already bought).
-  const viewer = Audience.viewerAudience(req.userId);
-  const allFree = Settings.allFree();
-  res.json({
-    audience: viewer,
-    exams: exams.filter(e => !viewer || e.audience === viewer || enrolledSlugs.has(e.slug)).map(e => ({
+  const viewer = await Audience.viewerAudience(req.userId);
+  const allFree = await Settings.allFree();
+  const single = await Plans.single();
+  const out = [];
+  for(const e of exams){
+    const mine = !viewer || e.audience === viewer;
+    if(!mine && !bought.has(e.slug)) continue;
+    const price = await Settings.pricePaise(e);
+    // A pass covers every certificate for the account's own type.
+    const viaPass = !!pass && mine && price > 0;
+    out.push({
       ...e,
-      price_inr_paise: allFree ? 0 : e.price_inr_paise,
+      price_inr_paise: price,
+      // The struck-through "was" price next to the per-test price.
+      compare_paise: price > 0 && single && single.comparePaise > price ? single.comparePaise : null,
       sections: Sections.parse(e.sections),
       marking: Marking.parse(e.marking),
-      enrolled: enrolledSlugs.has(e.slug)
-    }))
+      enrolled: bought.has(e.slug) || viaPass,
+      access_until: bought.has(e.slug) ? (bought.get(e.slug) || null) : (viaPass ? pass.until : null),
+      via_pass: viaPass && !bought.has(e.slug)
+    });
+  }
+  res.json({
+    audience: viewer,
+    allFree,
+    pass: pass ? { plan: pass.plan_code, name: pass.name, until: pass.until } : null,
+    exams: out
   });
 });
 
 // ---- GET /api/exams/:slug/sets  (auth; requires paid enrollment for priced exams) ----
 // Lists the SET_COUNT practice sets available for this exam, each with its
 // question count and the user's own best score on that set so far (if any).
-router.get('/:slug/sets', requireAuth, (req, res) => {
-  const exam = db.prepare('SELECT * FROM exams WHERE slug = ? AND active = 1').get(req.params.slug);
+router.get('/:slug/sets', requireAuth, async (req, res) => {
+  const exam = (await db.prepare('SELECT * FROM exams WHERE slug = ? AND active = 1').get(req.params.slug));
   if(!exam) return res.status(404).json({ error: 'Exam not found.' });
-  if(!Audience.allowed(exam, req.userId)) return res.status(403).json({ error: Audience.deniedMessage(exam), audience: exam.audience });
+  if(!(await Audience.allowed(exam, req.userId))) return res.status(403).json({ error: Audience.deniedMessage(exam), audience: exam.audience });
 
-  if(requiresEnrollment(exam) && !hasPaidEnrollment(req.userId, exam.id)){
-    return res.status(402).json({ error: 'Please enroll and complete payment before accessing this exam.' });
+  if(!(await Access.canOpen(exam, req.userId))){
+    return res.status(402).json({ error: 'Buy this certificate or a pass to open its practice sets.' });
   }
 
-  const counts = db.prepare(`
+  const counts = (await db.prepare(`
     SELECT set_number, COUNT(*) AS question_count
     FROM questions WHERE exam_id = ? AND active = 1 GROUP BY set_number ORDER BY set_number
-  `).all(exam.id);
+  `).all(exam.id));
 
-  const bestScores = db.prepare(`
+  const bestScores = (await db.prepare(`
     SELECT set_number, MAX(score_pct) AS best_score, COUNT(*) AS attempt_count
     FROM attempts WHERE user_id = ? AND exam_id = ? AND finished_at IS NOT NULL
     GROUP BY set_number
-  `).all(req.userId, exam.id);
+  `).all(req.userId, exam.id));
   const bestBySet = Object.fromEntries(bestScores.map(b => [b.set_number, b]));
 
-  const passedSets = new Set(db.prepare(`
+  const passedSets = new Set((await db.prepare(`
     SELECT DISTINCT set_number FROM attempts
     WHERE user_id = ? AND exam_id = ? AND finished_at IS NOT NULL AND passed = 1
-  `).all(req.userId, exam.id).map(r => r.set_number));
+  `).all(req.userId, exam.id)).map(r => r.set_number));
 
-  const allOpen = Settings.setsOpen(exam);
+  const allOpen = await Settings.setsOpen(exam);
   const sets = [];
   for(let n = 1; n <= SET_COUNT; n++){
     const row = counts.find(c => c.set_number === n);
@@ -123,36 +127,36 @@ const startLimiter = rateLimit({
 });
 
 // ---- POST /api/exams/:slug/start  (auth; requires a paid enrollment for priced exams) ----
-router.post('/:slug/start', requireAuth, startLimiter, (req, res) => {
-  const exam = db.prepare('SELECT * FROM exams WHERE slug = ? AND active = 1').get(req.params.slug);
+router.post('/:slug/start', requireAuth, startLimiter, async (req, res) => {
+  const exam = (await db.prepare('SELECT * FROM exams WHERE slug = ? AND active = 1').get(req.params.slug));
   if(!exam) return res.status(404).json({ error: 'Exam not found.' });
-  if(!Audience.allowed(exam, req.userId)) return res.status(403).json({ error: Audience.deniedMessage(exam), audience: exam.audience });
+  if(!(await Audience.allowed(exam, req.userId))) return res.status(403).json({ error: Audience.deniedMessage(exam), audience: exam.audience });
 
   const setNumber = Number(req.body && req.body.setNumber);
   if(!Number.isInteger(setNumber) || setNumber < 1 || setNumber > SET_COUNT){
     return res.status(400).json({ error: `Choose a valid practice set (1-${SET_COUNT}).` });
   }
 
-  if(requiresEnrollment(exam) && !hasPaidEnrollment(req.userId, exam.id)){
-    return res.status(402).json({ error: 'Please enroll and complete payment before starting this exam.' });
+  if(!(await Access.canOpen(exam, req.userId))){
+    return res.status(402).json({ error: 'Buy this certificate or a pass to start this exam.' });
   }
 
   // Unless the admin opened every set (site-wide or for this exam), Set N needs a pass on Set N-1.
-  if(setNumber > 1 && !Settings.setsOpen(exam)){
-    const passedPrevious = db.prepare(`
+  if(setNumber > 1 && !(await Settings.setsOpen(exam))){
+    const passedPrevious = (await db.prepare(`
       SELECT 1 FROM attempts
       WHERE user_id = ? AND exam_id = ? AND set_number = ? AND finished_at IS NOT NULL AND passed = 1
-    `).get(req.userId, exam.id, setNumber - 1);
+    `).get(req.userId, exam.id, setNumber - 1));
     if(!passedPrevious){
       return res.status(423).json({ error: `Pass Set ${setNumber - 1} first to unlock Set ${setNumber}.` });
     }
   }
 
   const sections = Sections.parse(exam.sections);
-  const { questions, groups } = Sections.arrange(sections, db.prepare(`
+  const { questions, groups } = Sections.arrange(sections, (await db.prepare(`
     SELECT id, seq, text, option_a, option_b, option_c, option_d, section, image_mime, image_data
     FROM questions WHERE exam_id = ? AND set_number = ? AND active = 1 ORDER BY seq
-  `).all(exam.id, setNumber));
+  `).all(exam.id, setNumber)));
 
   if(!questions.length){
     return res.status(404).json({ error: 'That practice set has no questions yet.' });
@@ -162,13 +166,13 @@ router.post('/:slug/start', requireAuth, startLimiter, (req, res) => {
   // this list, so an admin adding/removing questions mid-exam can't change what this person is
   // graded on.
   let attemptId;
-  db.transaction(() => {
-    const info = db.prepare(`
-      INSERT INTO attempts (user_id, exam_id, set_number, total_count) VALUES (?, ?, ?, ?)
+  await db.transaction(async () => {
+    const info = await db.prepare(`
+      INSERT INTO attempts (user_id, exam_id, set_number, total_count) VALUES (?, ?, ?, ?) RETURNING id
     `).run(req.userId, exam.id, setNumber, questions.length);
     attemptId = info.lastInsertRowid;
-    const link = db.prepare('INSERT INTO attempt_questions (attempt_id, question_id) VALUES (?, ?)');
-    for(const q of questions) link.run(attemptId, q.id);
+    // One statement for the whole list (30-ish rows), instead of one round trip per question.
+    await db.prepare('INSERT INTO attempt_questions (attempt_id, question_id) SELECT ?, unnest(?::int[])').run(attemptId, questions.map(q => q.id));
   })();
   const info = { lastInsertRowid: attemptId };
 
@@ -203,33 +207,34 @@ function resultScore(sc, marking){
 }
 
 // ---- POST /api/exams/attempts/:id/submit  (auth, server-side grading) ----
-router.post('/attempts/:id/submit', requireAuth, (req, res) => {
+router.post('/attempts/:id/submit', requireAuth, async (req, res) => {
   const attemptId = Number(req.params.id);
-  const attempt = db.prepare('SELECT * FROM attempts WHERE id = ? AND user_id = ?').get(attemptId, req.userId);
+  if(!db.validId(attemptId)) return res.status(404).json({ error: 'Attempt not found.' });
+  const attempt = (await db.prepare('SELECT * FROM attempts WHERE id = ? AND user_id = ?').get(attemptId, req.userId));
   if(!attempt) return res.status(404).json({ error: 'Attempt not found.' });
   if(attempt.finished_at) return res.status(409).json({ error: 'This attempt was already submitted.' });
 
   const answers = (req.body && req.body.answers) || {}; // { questionId: selectedIndex }
-  const exam = db.prepare('SELECT * FROM exams WHERE id = ?').get(attempt.exam_id);
+  const exam = (await db.prepare('SELECT * FROM exams WHERE id = ?').get(attempt.exam_id));
   // Scoped to the SAME set this attempt was started with — with multiple
   // sets per exam, grading against every question in the exam (not just
   // this attempt's 30) would silently corrupt the score.
-  let questions = db.prepare(`
+  let questions = (await db.prepare(`
     SELECT q.* FROM attempt_questions aq JOIN questions q ON q.id = aq.question_id
     WHERE aq.attempt_id = ? ORDER BY q.seq
-  `).all(attemptId);
+  `).all(attemptId));
   if(!questions.length){
     // Attempt started before this tracking existed: fall back to the set's current questions.
-    questions = db.prepare(`
+    questions = (await db.prepare(`
       SELECT * FROM questions WHERE exam_id = ? AND set_number = ? AND active = 1 ORDER BY seq
-    `).all(exam.id, attempt.set_number);
+    `).all(exam.id, attempt.set_number));
   }
   const sections = Sections.parse(exam.sections);
   questions = Sections.arrange(sections, questions).questions;
 
   const insertAnswer = db.prepare(`
     INSERT INTO attempt_answers (attempt_id, question_id, selected_index, is_correct)
-    VALUES (?, ?, ?, ?)
+    SELECT ?, * FROM unnest(?::int[], ?::int[], ?::int[])
   `);
 
   // Graded with the exam's marking scheme as it is now, which is saved with the attempt.
@@ -237,14 +242,15 @@ router.post('/attempts/:id/submit', requireAuth, (req, res) => {
   const detail = [];
   let sc;
 
-  const run = db.transaction(() => {
+  const run = db.transaction(async () => {
+    const rows = [];
     for(const q of questions){
       const raw = answers[String(q.id)];
       // Only option 0-3 counts as an answer; anything else is "not answered" (so it isn't marked wrong).
       const n = (raw === undefined || raw === null || raw === '') ? NaN : Number(raw);
       const selected = Number.isInteger(n) && n >= 0 && n <= 3 ? n : null;
       const isCorrect = selected !== null && selected === q.correct_index ? 1 : 0;
-      insertAnswer.run(attemptId, q.id, selected, isCorrect);
+      rows.push([q.id, selected, isCorrect]);
       detail.push({
         questionId: q.id, seq: q.seq, text: q.text,
         options: [q.option_a, q.option_b, q.option_c, q.option_d],
@@ -253,15 +259,23 @@ router.post('/attempts/:id/submit', requireAuth, (req, res) => {
         explanation: q.explanation || null
       });
     }
+    // Saved in one statement. The attempt is claimed first (finished_at still empty), so two submits
+    // sent at the same moment can't both be graded.
+    const claimed = await db.prepare("UPDATE attempts SET finished_at = now() WHERE id = ? AND finished_at IS NULL").run(attemptId);
+    if(!claimed.changes){ const e = new Error('already submitted'); e.alreadySubmitted = true; throw e; }
+    await insertAnswer.run(attemptId, rows.map(r => r[0]), rows.map(r => r[1]), rows.map(r => r[2]));
     sc = Marking.score(marking, detail);
     const passed = sc.scorePct >= exam.pass_pct ? 1 : 0;
-    db.prepare(`
-      UPDATE attempts SET finished_at = datetime('now'), correct_count = ?, total_count = ?, score_pct = ?, passed = ?,
+    (await db.prepare(`
+      UPDATE attempts SET correct_count = ?, total_count = ?, score_pct = ?, passed = ?,
                           marking = ?, marks = ?, max_marks = ?
       WHERE id = ?
-    `).run(sc.correctCount, sc.total, sc.scorePct, passed, marking ? JSON.stringify(marking) : null, sc.marks, sc.maxMarks, attemptId);
+    `).run(sc.correctCount, sc.total, sc.scorePct, passed, marking ? JSON.stringify(marking) : null, sc.marks, sc.maxMarks, attemptId));
   });
-  run();
+  try{ await run(); }catch(err){
+    if(err.alreadySubmitted) return res.status(409).json({ error: 'This attempt was already submitted.' });
+    throw err;
+  }
 
   res.json({
     attemptId,
@@ -276,15 +290,15 @@ router.post('/attempts/:id/submit', requireAuth, (req, res) => {
 });
 
 // ---- GET /api/exams/attempts/mine  (auth) — full history across all exams/sets ----
-router.get('/attempts/mine', requireAuth, (req, res) => {
-  const rows = db.prepare(`
+router.get('/attempts/mine', requireAuth, async (req, res) => {
+  const rows = (await db.prepare(`
     SELECT a.id, a.set_number, a.started_at, a.finished_at,
            a.correct_count, a.total_count, a.score_pct, a.passed, a.marks, a.max_marks,
            e.slug, e.name, e.color, e.short_label, e.pass_pct
     FROM attempts a JOIN exams e ON e.id = a.exam_id
     WHERE a.user_id = ? AND a.finished_at IS NOT NULL
     ORDER BY a.finished_at DESC
-  `).all(req.userId);
+  `).all(req.userId));
 
   res.json({
     attempts: rows.map(r => ({
@@ -307,19 +321,20 @@ router.get('/attempts/mine', requireAuth, (req, res) => {
 });
 
 // ---- GET /api/exams/attempts/:id  (auth, re-fetch a past result) ----
-router.get('/attempts/:id', requireAuth, (req, res) => {
+router.get('/attempts/:id', requireAuth, async (req, res) => {
   const attemptId = Number(req.params.id);
-  const attempt = db.prepare('SELECT * FROM attempts WHERE id = ? AND user_id = ?').get(attemptId, req.userId);
+  if(!db.validId(attemptId)) return res.status(404).json({ error: 'Result not found.' });
+  const attempt = (await db.prepare('SELECT * FROM attempts WHERE id = ? AND user_id = ?').get(attemptId, req.userId));
   if(!attempt || !attempt.finished_at) return res.status(404).json({ error: 'Result not found.' });
 
-  const exam = db.prepare('SELECT * FROM exams WHERE id = ?').get(attempt.exam_id);
+  const exam = (await db.prepare('SELECT * FROM exams WHERE id = ?').get(attempt.exam_id));
   const sections = Sections.parse(exam.sections);
-  const rows = Sections.arrange(sections, db.prepare(`
+  const rows = Sections.arrange(sections, (await db.prepare(`
     SELECT aa.selected_index, aa.is_correct, q.id AS question_id, q.seq, q.text,
            q.option_a, q.option_b, q.option_c, q.option_d, q.correct_index, q.section, q.image_mime, q.image_data, q.explanation
     FROM attempt_answers aa JOIN questions q ON q.id = aa.question_id
     WHERE aa.attempt_id = ? ORDER BY q.seq
-  `).all(attemptId)).questions;
+  `).all(attemptId))).questions;
   const detail = rows.map(r => ({
     questionId: r.question_id, seq: r.seq, text: r.text,
     options: [r.option_a, r.option_b, r.option_c, r.option_d],

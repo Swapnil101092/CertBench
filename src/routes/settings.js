@@ -6,14 +6,14 @@ const router = express.Router();
 
 // Public: the website reads these (contact details, banner message, About text). No login needed,
 // and nothing private is in here.
-router.get('/public', (req, res) => {
-  res.json(settings.getPublic());
+router.get('/public', async (req, res) => {
+  res.json(await settings.getPublic());
 });
 
 // Public: an About Us photo. The URL carries ?v=<version>, so it can be cached for a long time.
-router.get('/photos/:id', (req, res) => {
+router.get('/photos/:id', async (req, res) => {
   const id = Number(req.params.id);
-  const p = Number.isInteger(id) && id > 0 ? photos.get(id) : null;
+  const p = Number.isInteger(id) && id > 0 ? await photos.get(id) : null;
   if(!p) return res.status(404).json({ error: 'Photo not found.' });
   res.set({
     'Content-Type': p.mime,

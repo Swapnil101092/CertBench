@@ -59,7 +59,7 @@ test('phone: bubble is icon-only and the chat fills the screen', async () => {
 });
 
 test('dashboard shows the bubble, an exam does not', async () => {
-  srv.sql("INSERT INTO settings (name, value) VALUES ('all_free', '1') ON CONFLICT(name) DO UPDATE SET value = '1'");
+  await srv.sql("INSERT INTO settings (name, value) VALUES ('all_free', '1') ON CONFLICT(name) DO UPDATE SET value = '1'");
   const u = validUser({ accountType: 'professional' });
   await srv.signUp(u);
   const token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;

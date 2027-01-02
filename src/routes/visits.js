@@ -9,24 +9,24 @@ const router = express.Router();
 const recordLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false });
 
 // Public: the visitor numbers shown on the home page.
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.json(visits.counts());
+  res.json(await visits.counts());
 });
 
 // Public: count this browser's visit for today, then return the numbers.
-router.post('/', recordLimiter, (req, res) => {
+router.post('/', recordLimiter, async (req, res) => {
   const id = (req.body || {}).id;
   if(!visits.validId(id)) return res.status(400).json({ error: 'Invalid visitor id.' });
-  visits.record(id);
+  await visits.record(id);
   res.set('Cache-Control', 'no-store');
-  res.json(visits.counts());
+  res.json(await visits.counts());
 });
 
 // Admin only: the real numbers and whether the card is shown (for Admin panel > Site settings).
-router.get('/admin', requireAdmin, (req, res) => {
+router.get('/admin', requireAdmin, async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.json(visits.adminCounts());
+  res.json(await visits.adminCounts());
 });
 
 module.exports = router;

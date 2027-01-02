@@ -1097,10 +1097,15 @@ function renderLanding(){
       feature(ICON_GRID, 'Question palette', 'Jump to any question and see at a glance what you have answered, skipped or not yet visited.'),
       navExams.length && navExams.every(x => x.price === 0)
         ? feature(ICON_CHECK, 'Free to practise', 'Every exam is free right now. No card, no subscription: sign up and start a set.')
-        : feature(ICON_CART, 'Pay once per exam', 'No subscription: buy only the exams you need, or add several to the cart and pay once.'),
+        : feature(ICON_CART, 'Pay per test, or get a pass', 'Buy just the certificates you need, or take a pass for unlimited tests. Pay once, no auto-renewal.'),
       feature(ICON_PHONE_APP, 'Practice anywhere', 'Works on your phone and can be installed like an app from your browser.')
     ])
   ]));
+
+  // ---- pricing (hidden while every certificate is free) ----
+  const landingPlans = renderPlans();
+  landingPlans.classList.add('landing-section');
+  wrap.appendChild(landingPlans);
 
   // ---- how it works: four steps with icons ----
   function howStep(ic, title, text){
@@ -1663,10 +1668,149 @@ function renderRegVerify(){
 async function loadExams(){
   const data = await api('/exams');
   state.exams = data.exams;
+  state.pass = data.pass || null;
 }
 
 function formatRupees(paise){
   return '₹' + (paise/100).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+}
+// A price, with the old price struck through before it when there is one.
+function priceTag(paise, comparePaise){
+  return el('span',{class:'price-tag'},[
+    comparePaise > paise ? el('s',{class:'price-was', 'aria-label':'was ' + formatRupees(comparePaise)},[formatRupees(comparePaise)]) : null,
+    el('b',{},[formatRupees(paise)])
+  ]);
+}
+// "3 Apr 2027" from a server time ("YYYY-MM-DD HH:MM:SS", UTC).
+function fmtDay(s){
+  if(!s) return '';
+  const t = String(s);
+  const d = new Date(/[zZ]$|T/.test(t) ? t : t.replace(' ', 'T') + 'Z');
+  return isNaN(d) ? '' : d.toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' });
+}
+
+// ---- Plans: pay per test, or a pass for every certificate (pay once, no auto-renewal) ----
+async function loadPlans(){
+  const d = await api('/payments/plans');
+  state.plans = d.plans || [];
+  state.plansAllFree = !!d.allFree;
+  if(state.currentUser) state.pass = d.pass || null;
+  return d;
+}
+
+function renderPlans(){
+  const box = el('section',{class:'plans', id:'plans', 'aria-labelledby':'plans-title'});
+  function card(p){
+    const isPass = p.kind === 'pass';
+    let action;
+    if(!state.currentUser){
+      action = authLink('register', 'btn ' + (p.code === 'yearly' ? 'btn-primary' : 'btn-ghost'), ['Get started']);
+    } else if(!isPass){
+      action = el('p',{class:'plan-hint'},['Add any certificate to your cart from its card.']);
+    } else {
+      action = el('button',{class:'btn ' + (p.code === 'yearly' ? 'btn-primary' : 'btn-ghost'), type:'button', disabled: state.planBusy ? '' : undefined},
+        [state.planBusy === p.code ? 'Opening payment…' : (state.pass ? 'Add ' + p.name : 'Buy ' + p.name)]);
+      action.addEventListener('click', ()=> buyPass(p, fill));
+    }
+    return el('div',{class:'plan-card' + (p.code === 'yearly' ? ' best' : '')},[
+      p.code === 'yearly' ? el('span',{class:'plan-flag'},['Best value']) : null,
+      el('h3',{},[p.name]),
+      el('div',{class:'plan-price'},[priceTag(p.pricePaise, p.comparePaise), el('span',{class:'plan-per'},[isPass ? ' for ' + p.days + ' days' : ' per test'])]),
+      el('ul',{class:'plan-points'},[
+        el('li',{},[isPass ? 'Unlimited tests on every certificate for your account type' : 'One certificate, all its practice sets']),
+        el('li',{},['Valid for ' + p.days + ' days']),
+        el('li',{},['Pay once: UPI, card or net banking. No auto-renewal.'])
+      ]),
+      action
+    ]);
+  }
+  function fill(){
+    box.innerHTML = '';
+    const plans = state.plans || [];
+    if(!plans.length || state.plansAllFree){ box.hidden = true; return; }
+    box.hidden = false;
+    box.appendChild(el('div',{class:'section-head'},[
+      el('span',{class:'eyebrow'},['Pricing']),
+      el('h2',{class:'section-title', id:'plans-title'},['Pay per test, or practise everything']),
+      el('p',{class:'section-sub'},['Buy one certificate, or take a pass for unlimited tests on all of them.'])
+    ]));
+    if(state.currentUser && state.pass) box.appendChild(passBanner(false));
+    else if(state.planNotice) box.appendChild(el('p',{class:'plan-notice', role:'status'},[state.planNotice]));
+    if(state.planError) box.appendChild(el('p',{class:'login-error plan-error', role:'alert'},[state.planError]));
+    box.appendChild(el('div',{class:'plans-grid'}, plans.map(card)));
+  }
+  fill();
+  if(!state.plans) loadPlans().then(fill).catch(()=>{});
+  return box;
+}
+
+// "Your Quarterly pass is active until 3 Apr 2027", with the latest purchase message first.
+function passBanner(withLink){
+  return el('div',{class:'pass-active', role:'status'},[
+    state.planNotice ? el('b',{class:'pass-notice'},[state.planNotice]) : null,
+    el('span',{},[icon(ICON_CHECK, 16), ' Your ', el('b',{},[state.pass.name + ' pass']), ' is active until ', el('b',{},[fmtDay(state.pass.until)]),
+      '. It covers every certificate below. Another pass adds its days after that.']),
+    withLink ? el('a',{href:'#plans', class:'pass-link', onclick:(e)=>{ e.preventDefault(); const t = document.getElementById('plans'); if(t) t.scrollIntoView({ behavior:'smooth' }); }},['See plans']) : null
+  ]);
+}
+
+async function buyPass(plan, refresh){
+  if(state.planBusy) return;
+  state.planBusy = plan.code; state.planError = ''; state.planNotice = ''; refresh();
+  const finish = async (message) => {
+    state.planBusy = false; state.planNotice = message;
+    await Promise.all([loadExams(), loadPlans()]).catch(()=>{});
+    render();
+    window.scrollTo(0, 0);
+  };
+  try{
+    const data = await api('/payments/pass/checkout', { method:'POST', body:{ plan: plan.code } });
+    if(data.devMode){
+      await finish('Pass added. (Test mode: no payment gateway is set up on this server, so nothing was charged.)');
+      return;
+    }
+    await loadRazorpayScript();
+    state.planBusy = false; refresh();
+    const rzp = new window.Razorpay({
+      key: data.keyId,
+      amount: data.amountPaise,
+      currency: data.currency,
+      name: 'CertBench',
+      description: plan.name + ' pass: ' + plan.days + ' days',
+      order_id: data.orderId,
+      prefill: {
+        name: state.currentUser ? state.currentUser.name : '',
+        email: state.currentUser ? state.currentUser.email : '',
+        contact: state.currentUser ? state.currentUser.mobile : ''
+      },
+      theme: { color: '#5b47f5' },
+      handler: async function(response){
+        state.planBusy = plan.code; refresh();
+        try{
+          const v = await api('/payments/pass/verify', { method:'POST', body:{
+            razorpay_order_id: response.razorpay_order_id,
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_signature: response.razorpay_signature
+          }});
+          await finish('Payment successful.');
+        }catch(err){
+          state.planBusy = false;
+          state.planError = err.message || 'We could not confirm the payment yet. If money was deducted, your pass turns on by itself within a few minutes.';
+          refresh();
+        }
+      },
+      modal: { ondismiss: function(){ /* closed without paying */ } }
+    });
+    rzp.on('payment.failed', function(){
+      state.planError = 'Payment failed. Nothing was charged; please try again.';
+      refresh();
+    });
+    rzp.open();
+  }catch(err){
+    state.planBusy = false;
+    state.planError = err.message || 'Could not start the payment.';
+    refresh();
+  }
 }
 
 let razorpayScriptPromise = null;
@@ -1856,6 +2000,8 @@ function renderSelect(){
     })() : null
   ]));
 
+  if(state.currentUser && state.pass) wrap.appendChild(passBanner(true));
+
   // Your progress so far: shown straight away from the last copy, then refreshed from the server.
   const progressHolder = el('div',{});
   if(state.currentUser) wrap.appendChild(progressHolder);
@@ -1916,8 +2062,8 @@ function renderSelect(){
       const isEnrolled = bank.enrolled || !isPaid;
       const mine = progress[bank.slug];
 
-      const priceBadge = everyFree ? null : el('span',{class:'price-badge '+(isPaid ? '' : 'free')},[
-        isPaid ? formatRupees(bank.price_inr_paise) : 'Free'
+      const priceBadge = everyFree || (isPaid && isEnrolled) ? null : el('span',{class:'price-badge '+(isPaid ? '' : 'free')},[
+        isPaid ? priceTag(bank.price_inr_paise, bank.compare_paise) : 'Free'
       ]);
 
       // Bought (or free): open it. Paid and not bought: everything is bought through the cart, so one
@@ -1951,7 +2097,9 @@ function renderSelect(){
           el('span',{},[el('b',{},[bank.pass_pct+'%']), 'to pass'])
         ]),
         mine ? renderExamProgressLine(mine, bank) : null,
-        isEnrolled && isPaid ? el('div',{class:'enrolled-tag'},['✓ Enrolled']) : null,
+        isEnrolled && isPaid ? el('div',{class:'enrolled-tag'},[
+          bank.via_pass ? '✓ In your pass' : bank.access_until ? '✓ Open until ' + fmtDay(bank.access_until) : '✓ Enrolled'
+        ]) : null,
         actionBtn,
         cartToggle
       ]);
@@ -1962,6 +2110,9 @@ function renderSelect(){
 
   renderProgress();
   renderExamGrid();
+  // Pricing: after the exams for someone with a pass running, otherwise before the search box.
+  if(state.pass) wrap.appendChild(renderPlans());
+  else wrap.insertBefore(renderPlans(), searchWrap);
   if(state.cart.length) wrap.appendChild(renderCartBar());
   if(state.currentUser){
     const forUser = state.currentUser.id;
@@ -2182,6 +2333,7 @@ async function checkoutCart(){
       return;
     }
     if(data.devMode){
+      await loadExams().catch(()=>{});   // brings back each certificate's new end date
       cartDone(data.enrolled || [], 'Unlocked ' + plural((data.enrolled || []).length, 'certificate') + '. (Test mode: no payment gateway is set up on this server, so nothing was charged.)');
       return;
     }
@@ -3041,7 +3193,8 @@ function signOut(){
     results:null, myAttempts:[], examSearch:'', examCat:'all', myReview:undefined, canReview:false,
     resetToken:null, resetEmail:'', resetError:'', resetOtp:null, forgotError:'', forgotNotice:'',
     loginError:'', loginNotice:'', registerError:'', regDraft:null, regVerify:null,
-    cart:[], cartBusy:false, cartError:'', cartNotice:''
+    cart:[], cartBusy:false, cartError:'', cartNotice:'',
+    pass:null, plans:null, planBusy:false, planError:'', planNotice:''
   });
   render();
   loadLandingExams();

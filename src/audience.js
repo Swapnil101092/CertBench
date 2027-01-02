@@ -1,6 +1,7 @@
 // Who a certificate is for. Accounts are either Students or IT Professionals, and each sees only the
 // certificates meant for them. Admins, signed-out visitors and accounts that haven't chosen yet see all.
-// An exam someone has already paid for always stays open to them, even after they switch type.
+// An exam someone has bought stays open to them (until the purchase runs out), even after they switch type.
+// A pass only covers the certificates for their current type.
 const db = require('./db');
 const { isAdminUser } = require('./auth');
 
@@ -10,21 +11,23 @@ const LABELS = { student: 'Students', professional: 'IT Professionals' };
 function isAudience(v){ return AUDIENCES.includes(v); }
 
 // null = sees everything.
-function viewerAudience(userId){
+async function viewerAudience(userId){
   if(!userId) return null;
-  const u = db.prepare('SELECT id, email, email_verified, is_admin, account_type FROM users WHERE id = ?').get(userId);
+  const u = await db.prepare('SELECT id, email, email_verified, is_admin, account_type FROM users WHERE id = ?').get(userId);
   if(!u || isAdminUser(u)) return null;
   return isAudience(u.account_type) ? u.account_type : null;
 }
 
-function hasPaid(userId, examId){
-  return !!db.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND exam_id = ? AND status = 'paid'").get(userId, examId);
+async function hasPaid(userId, examId){
+  return !!await db.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND exam_id = ? AND status = 'paid' AND (expires_at IS NULL OR expires_at > now())").get(userId, examId);
 }
 
 // Can this user open / buy this exam?
-function allowed(exam, userId, viewer = viewerAudience(userId)){
+// Pass `viewer` (from viewerAudience) when checking many exams, to look the account up only once.
+async function allowed(exam, userId, viewer){
+  if(viewer === undefined) viewer = await viewerAudience(userId);
   if(!viewer || exam.audience === viewer) return true;
-  return !!userId && hasPaid(userId, exam.id);
+  return !!userId && (await hasPaid(userId, exam.id));
 }
 
 function deniedMessage(exam){

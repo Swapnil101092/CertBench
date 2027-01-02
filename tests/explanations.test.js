@@ -1,35 +1,34 @@
 // Answer explanations: why the correct answer is right, shown with each answer on the results page.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { DatabaseSync } = require('node:sqlite');
 const { startServer, validUser } = require('./helpers');
 const { BANKS } = require('../src/banks/sectioned');
 const Explanations = require('../src/explanations');
 
 let srv, admin, student;
-const query = (sql, ...params) => { const d = new DatabaseSync(srv.dbPath); try{ return d.prepare(sql).all(...params); } finally { d.close(); } };
+const query = (sql, ...params) => srv.query(sql, ...params);
 async function login(u){ return (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token; }
 
 test.before(async () => {
   srv = await startServer();
   const a = validUser({ username: 'why_admin' });
   await srv.signUp(a);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', a.username);
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', a.username);
   admin = await login(a);
   const s = validUser({ username: 'why_student' });
   await srv.signUp(s);
   student = await login(s);
-  srv.sql("UPDATE exams SET price_inr_paise = 0 WHERE slug = 'viteee'");   // skip payment in these tests
+  await srv.sql("UPDATE exams SET price_inr_paise = 0 WHERE slug = 'viteee'");   // skip payment in these tests
 });
 test.after(() => srv && srv.stop());
 
-test('every VITEEE question has a built-in explanation, keyed by its exact text', () => {
+test('every VITEEE question has a built-in explanation, keyed by its exact text', async () => {
   const bank = BANKS.find(b => b.slug === 'viteee');
   const texts = Object.values(bank.sectionPools).flat().map(q => q[0]);
   const why = Explanations.forSlug('viteee');
   assert.equal(why.size, texts.length);
   for(const t of texts) assert.ok(why.get(t) && why.get(t).length >= 20, `explanation for: ${t}`);
-  assert.equal(query("SELECT COUNT(*) AS n FROM questions q JOIN exams e ON e.id = q.exam_id WHERE e.slug = 'viteee' AND (q.explanation IS NULL OR q.explanation = '')")[0].n, 0);
+  assert.equal((await query("SELECT COUNT(*) AS n FROM questions q JOIN exams e ON e.id = q.exam_id WHERE e.slug = 'viteee' AND (q.explanation IS NULL OR q.explanation = '')"))[0].n, 0);
 });
 
 test('results include the explanation for every answer, but the exam itself never sends it', async () => {
@@ -45,12 +44,12 @@ test('results include the explanation for every answer, but the exam itself neve
 });
 
 test('a database seeded before the explanations existed gets them on the next start; admin edits are kept', async () => {
-  const [one, two] = query("SELECT q.id FROM questions q JOIN exams e ON e.id = q.exam_id WHERE e.slug = 'viteee' ORDER BY q.id LIMIT 2");
-  srv.sql("UPDATE questions SET explanation = NULL WHERE exam_id = (SELECT id FROM exams WHERE slug = 'viteee')");
-  srv.sql("UPDATE questions SET explanation = '' WHERE id = ?", one.id);           // cleared in the admin panel
-  srv.sql("UPDATE questions SET explanation = 'My own words.' WHERE id = ?", two.id);
+  const [one, two] = await query("SELECT q.id FROM questions q JOIN exams e ON e.id = q.exam_id WHERE e.slug = 'viteee' ORDER BY q.id LIMIT 2");
+  await srv.sql("UPDATE questions SET explanation = NULL WHERE exam_id = (SELECT id FROM exams WHERE slug = 'viteee')");
+  await srv.sql("UPDATE questions SET explanation = '' WHERE id = ?", one.id);           // cleared in the admin panel
+  await srv.sql("UPDATE questions SET explanation = 'My own words.' WHERE id = ?", two.id);
   await srv.restart();
-  const rows = query("SELECT q.id, q.explanation FROM questions q JOIN exams e ON e.id = q.exam_id WHERE e.slug = 'viteee'");
+  const rows = await query("SELECT q.id, q.explanation FROM questions q JOIN exams e ON e.id = q.exam_id WHERE e.slug = 'viteee'");
   assert.equal(rows.find(r => r.id === one.id).explanation, '');
   assert.equal(rows.find(r => r.id === two.id).explanation, 'My own words.');
   assert.ok(rows.filter(r => r.id !== one.id && r.id !== two.id).every(r => r.explanation && r.explanation.length >= 20));

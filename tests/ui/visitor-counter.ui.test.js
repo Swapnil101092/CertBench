@@ -15,7 +15,7 @@ test.before(async () => {
 test.after(async () => { if(browser) await browser.close(); if(srv) srv.stop(); });
 
 test('home page shows total and today visitor counts, counting a browser once', async () => {
-  srv.sql("INSERT INTO visit_daily (day, visitors) VALUES ('2020-01-01', 15107337)");
+  await srv.sql("INSERT INTO visit_daily (day, visitors) VALUES ('2020-01-01', 15107337)");
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
   await page.goto(srv.base + '/');
@@ -35,7 +35,7 @@ test('admin can hide and show the home page visitor counter from Site settings',
   const { validUser } = require('../helpers');
   const a = validUser({ username: 'ui_visit_admin' });
   await srv.signUp(a);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', 'ui_visit_admin');
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', 'ui_visit_admin');
   const l = await srv.api('/auth/login', { method: 'POST', body: { email: a.email, password: a.password } });
   const token = l.data.token;
 

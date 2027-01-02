@@ -1,0 +1,389 @@
+// CertBench database schema (PostgreSQL). This file is the single source of truth for the
+// database: change it, then run `npx prisma migrate dev --name <what-changed>` to create a
+// migration in prisma/migrations. Deploys apply pending migrations with `prisma migrate deploy`.
+//
+// Table and column names match the old SQLite database exactly (snake_case, via @@map/@map),
+// so the data can be copied across unchanged and the existing SQL keeps working.
+// Yes/no columns stay 0/1 integers for now, as they were in SQLite.
+
+// "prisma-client-js" generates plain JavaScript into node_modules, which this
+// no-build-step CommonJS app can require directly.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id             Int       @id @default(autoincrement())
+  name           String
+  email          String
+  mobile         String
+  username       String    @unique
+  passwordHash   String    @map("password_hash")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  isAdmin        Int       @default(0) @map("is_admin")
+  tokenVersion   Int       @default(0) @map("token_version")
+  lastSeenAt     DateTime? @map("last_seen_at") @db.Timestamptz(3)
+  accountType    String?   @map("account_type")
+  emailVerified  Int       @default(1) @map("email_verified")
+  mobileVerified Int       @default(0) @map("mobile_verified")
+
+  otps        Otp[]
+  attempts    Attempt[]
+  enrollments Enrollment[]
+  cartOrders  CartOrder[]
+  review      Review?
+  passes      Pass[]
+  payments    Payment[]
+
+  @@unique([email], map: "idx_users_email")
+  @@index([lastSeenAt], map: "idx_users_last_seen")
+  @@index([mobile], map: "idx_users_mobile")
+  @@map("users")
+}
+
+model Otp {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  purpose   String   @default("login")
+  codeHash  String   @map("code_hash")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  consumed  Int      @default(0)
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "idx_otps_user")
+  @@map("otps")
+}
+
+// Sign-ups waiting for their email (and mobile) codes. Times are milliseconds since 1970.
+model PendingRegistration {
+  id               String  @id
+  name             String
+  email            String
+  mobile           String
+  username         String
+  passwordHash     String  @map("password_hash")
+  emailCodeHash    String  @map("email_code_hash")
+  mobileCodeHash   String? @map("mobile_code_hash")
+  attempts         Int     @default(0)
+  emailSends       Int     @default(1) @map("email_sends")
+  mobileSends      Int     @default(1) @map("mobile_sends")
+  lastEmailSentAt  BigInt  @map("last_email_sent_at")
+  lastMobileSentAt BigInt  @map("last_mobile_sent_at")
+  expiresAt        BigInt  @map("expires_at")
+  accountType      String? @map("account_type")
+
+  @@map("pending_registrations")
+}
+
+model Exam {
+  id              Int     @id @default(autoincrement())
+  slug            String  @unique
+  name            String
+  description     String
+  durationMinutes Int     @map("duration_minutes")
+  passPct         Int     @map("pass_pct")
+  color           String  @default("#2dd4bf")
+  shortLabel      String  @default("EX") @map("short_label")
+  priceInrPaise   Int     @default(0) @map("price_inr_paise")
+  active          Int     @default(1)
+  source          String  @default("seed")
+  sections        String? // JSON list of { name, questions, minutes }
+  marking         String? // JSON { correct, wrong, unanswered }
+  setsUnlocked    Int     @default(0) @map("sets_unlocked")
+  audience        String  @default("professional")
+
+  questions      Question[]
+  attempts       Attempt[]
+  enrollments    Enrollment[]
+  cartOrderItems CartOrderItem[]
+
+  @@map("exams")
+}
+
+model Question {
+  id           Int     @id @default(autoincrement())
+  examId       Int     @map("exam_id")
+  setNumber    Int     @default(1) @map("set_number")
+  seq          Int
+  text         String
+  optionA      String  @map("option_a")
+  optionB      String  @map("option_b")
+  optionC      String  @map("option_c")
+  optionD      String  @map("option_d")
+  correctIndex Int     @map("correct_index")
+  active       Int     @default(1)
+  section      String?
+  imageMime    String? @map("image_mime")
+  imageData    Bytes?  @map("image_data")
+  explanation  String?
+
+  exam              Exam               @relation(fields: [examId], references: [id], onDelete: Cascade)
+  attemptAnswers    AttemptAnswer[]
+  attemptQuestions  AttemptQuestion[]
+
+  @@index([examId], map: "idx_questions_exam")
+  @@index([examId, setNumber], map: "idx_questions_exam_set")
+  @@index([examId, setNumber, active], map: "idx_questions_active")
+  @@map("questions")
+}
+
+model Attempt {
+  id           Int       @id @default(autoincrement())
+  userId       Int       @map("user_id")
+  examId       Int       @map("exam_id")
+  setNumber    Int       @default(1) @map("set_number")
+  startedAt    DateTime  @default(now()) @map("started_at") @db.Timestamptz(3)
+  finishedAt   DateTime? @map("finished_at") @db.Timestamptz(3)
+  correctCount Int?      @map("correct_count")
+  totalCount   Int?      @map("total_count")
+  scorePct     Float?    @map("score_pct")
+  passed       Int?
+  marking      String?
+  marks        Int?
+  maxMarks     Int?      @map("max_marks")
+
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exam      Exam              @relation(fields: [examId], references: [id], onDelete: Cascade)
+  answers   AttemptAnswer[]
+  questions AttemptQuestion[]
+
+  @@index([userId], map: "idx_attempts_user")
+  @@index([userId, examId, setNumber], map: "idx_attempts_user_exam_set")
+  @@map("attempts")
+}
+
+model AttemptAnswer {
+  id            Int  @id @default(autoincrement())
+  attemptId     Int  @map("attempt_id")
+  questionId    Int  @map("question_id")
+  selectedIndex Int? @map("selected_index")
+  isCorrect     Int  @map("is_correct")
+
+  attempt  Attempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([attemptId], map: "idx_attempt_answers_attempt")
+  @@index([questionId], map: "idx_attempt_answers_question")
+  @@map("attempt_answers")
+}
+
+// Which questions an attempt was actually served (grading uses this list).
+model AttemptQuestion {
+  attemptId  Int @map("attempt_id")
+  questionId Int @map("question_id")
+
+  attempt  Attempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@id([attemptId, questionId])
+  @@index([questionId], map: "idx_attempt_questions_question")
+  @@map("attempt_questions")
+}
+
+model Enrollment {
+  id               Int       @id @default(autoincrement())
+  userId           Int       @map("user_id")
+  examId           Int       @map("exam_id")
+  amountPaise      Int       @map("amount_paise")
+  gatewayOrderId   String    @unique @map("gateway_order_id")
+  gatewayPaymentId String?   @map("gateway_payment_id")
+  status           String    @default("created") // created | paid | failed
+  devMode          Int       @default(0) @map("dev_mode")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  paidAt           DateTime? @map("paid_at") @db.Timestamptz(3)
+  // When a per-test purchase stops giving access. NULL = never (purchases made before plans existed).
+  expiresAt        DateTime? @map("expires_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exam Exam @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "idx_enrollments_user")
+  @@index([examId], map: "idx_enrollments_exam")
+  @@map("enrollments")
+}
+
+model CartOrder {
+  id               Int       @id @default(autoincrement())
+  userId           Int       @map("user_id")
+  gatewayOrderId   String    @unique @map("gateway_order_id")
+  gatewayPaymentId String?   @map("gateway_payment_id")
+  amountPaise      Int       @map("amount_paise")
+  status           String    @default("created") // created | paid | failed
+  devMode          Int       @default(0) @map("dev_mode")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  paidAt           DateTime? @map("paid_at") @db.Timestamptz(3)
+
+  user  User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items CartOrderItem[]
+
+  @@index([userId], map: "idx_cart_orders_user")
+  @@map("cart_orders")
+}
+
+model CartOrderItem {
+  cartOrderId Int @map("cart_order_id")
+  examId      Int @map("exam_id")
+  pricePaise  Int @map("price_paise")
+
+  cartOrder CartOrder @relation(fields: [cartOrderId], references: [id], onDelete: Cascade)
+  exam      Exam      @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@id([cartOrderId, examId])
+  @@map("cart_order_items")
+}
+
+model Setting {
+  name  String @id
+  value String
+
+  @@map("settings")
+}
+
+model AdminAudit {
+  id        Int      @id @default(autoincrement())
+  userId    Int?     @map("user_id")
+  username  String?
+  action    String
+  detail    String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("admin_audit")
+}
+
+model Review {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @unique @map("user_id")
+  rating    Int
+  comment   String
+  status    String   @default("pending") // pending | approved | hidden
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, rating], map: "idx_reviews_status")
+  @@map("reviews")
+}
+
+model AboutPhoto {
+  id        Int      @id @default(autoincrement())
+  mime      String
+  data      Bytes
+  caption   String   @default("")
+  sortOrder Int      @default(0) @map("sort_order")
+  version   Int      @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("about_photos")
+}
+
+model VisitDaily {
+  day      String @id // YYYY-MM-DD in India time
+  visitors Int    @default(0)
+
+  @@map("visit_daily")
+}
+
+model VisitSeen {
+  day         String
+  visitorHash String @map("visitor_hash")
+
+  @@id([day, visitorHash])
+  @@map("visit_seen")
+}
+
+model ChatUsage {
+  day   String
+  who   String
+  count Int    @default(0)
+
+  @@id([day, who])
+  @@map("chat_usage")
+}
+
+// ---------------------------------------------------------------- plans and payments
+
+// What can be bought. code "single" is the per-test price (one certificate for `days` days);
+// the others are passes: every certificate for the account's type, for `days` days.
+// Prices are edited in the admin panel; a plan that is not active is not offered.
+model Plan {
+  code              String   @id                        // single | quarterly | half_yearly | yearly
+  name              String
+  kind              String                              // exam | pass
+  pricePaise        Int      @map("price_paise")
+  comparePaise      Int?     @map("compare_paise")       // shown struck through next to the price
+  days              Int
+  active            Int      @default(1)
+  sortOrder         Int      @default(0) @map("sort_order")
+  updatedAt         DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  passes   Pass[]
+  payments Payment[]
+
+  @@map("plans")
+}
+
+// A pass someone bought: every certificate for their account type from starts_at to expires_at.
+// A pass bought while another is still running starts when that one ends.
+model Pass {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  planCode  String   @map("plan_code")
+  paymentId Int?     @unique @map("payment_id")
+  startsAt  DateTime @map("starts_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  status    String   @default("active")                // active | refunded | cancelled
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan    Plan     @relation(fields: [planCode], references: [code])
+  payment Payment? @relation(fields: [paymentId], references: [id])
+
+  @@index([userId, expiresAt], map: "idx_passes_user_expires")
+  @@map("passes")
+}
+
+// One Razorpay order for a pass (per-test and cart purchases keep using enrollments / cart_orders).
+model Payment {
+  id               Int       @id @default(autoincrement())
+  userId           Int       @map("user_id")
+  planCode         String    @map("plan_code")
+  amountPaise      Int       @map("amount_paise")
+  currency         String    @default("INR")
+  gatewayOrderId   String    @unique @map("gateway_order_id")
+  gatewayPaymentId String?   @map("gateway_payment_id")
+  status           String    @default("created")        // created | paid | failed | refunded
+  method           String?                              // upi | card | netbanking | ... (from Razorpay)
+  devMode          Int       @default(0) @map("dev_mode")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  paidAt           DateTime? @map("paid_at") @db.Timestamptz(3)
+  refundedAt       DateTime? @map("refunded_at") @db.Timestamptz(3)
+
+  user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan Plan  @relation(fields: [planCode], references: [code])
+  pass Pass?
+
+  @@index([userId], map: "idx_payments_user")
+  @@index([status, createdAt], map: "idx_payments_status")
+  @@map("payments")
+}
+
+// Every Razorpay webhook received, kept once per event id, so a repeated delivery changes nothing.
+model PaymentEvent {
+  eventId     String    @id @map("event_id")
+  type        String
+  orderId     String?   @map("order_id")
+  payload     Json
+  receivedAt  DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+  processedAt DateTime? @map("processed_at") @db.Timestamptz(3)
+  result      String?                                   // what it did, or the error
+
+  @@index([orderId], map: "idx_payment_events_order")
+  @@map("payment_events")
+}

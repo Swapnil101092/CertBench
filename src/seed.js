@@ -722,10 +722,10 @@ function assignSets(poolSize, perSet = QUESTIONS_PER_SET){
 }
 
 // `only` (optional): a list of slugs to seed, leaving every other built-in exam alone.
-function seed({ only } = {}){
+async function seed({ only } = {}){
   const insertExam = db.prepare(`
     INSERT INTO exams (slug, name, description, duration_minutes, pass_pct, color, short_label, price_inr_paise, sections, audience, marking)
-    VALUES (@slug, @name, @description, @duration_minutes, @pass_pct, @color, @short_label, @price_inr_paise, @sections, @audience, @marking)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(slug) DO UPDATE SET
       name=excluded.name, description=excluded.description,
       duration_minutes=excluded.duration_minutes, pass_pct=excluded.pass_pct,
@@ -734,22 +734,23 @@ function seed({ only } = {}){
   `);
   const getExamId = db.prepare('SELECT id FROM exams WHERE slug = ?');
   const deleteQuestions = db.prepare('DELETE FROM questions WHERE exam_id = ?');
-  const insertQuestion = db.prepare(`
+  // One exam's questions in a single statement (one array per column), instead of one INSERT per question.
+  const insertQuestions = db.prepare(`
     INSERT INTO questions (exam_id, set_number, seq, text, option_a, option_b, option_c, option_d, correct_index, section, image_mime, image_data, explanation)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    SELECT ?, * FROM unnest(?::int[], ?::int[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::int[], ?::text[], ?::text[], ?::bytea[], ?::text[])
   `);
 
   const getExisting = db.prepare('SELECT id, source FROM exams WHERE slug = ?');
   const UPDATE = process.argv.includes('--update');
 
-  const run = db.transaction(() => {
+  const run = db.transaction(async () => {
     for(const bank of BANKS){
       if(only && !only.includes(bank.slug)) continue;
       // The admin panel is the source of truth once it's in use, so by default the seed only
       // ADDS built-in exams that don't exist yet. It never modifies an exam that already
       // exists, and even with --update it never touches one that was created or edited in the
       // admin panel.
-      const existing = getExisting.get(bank.slug);
+      const existing = await getExisting.get(bank.slug);
       if(existing && !UPDATE){
         console.log(`Skipped "${bank.name}" (already in the database; use --update to refresh built-in exams)`);
         continue;
@@ -758,17 +759,17 @@ function seed({ only } = {}){
         console.log(`Skipped "${bank.name}" (edited in the admin panel; the seed will not overwrite it)`);
         continue;
       }
-      insertExam.run({
-        slug: bank.slug, name: bank.name, description: bank.description,
-        duration_minutes: bank.duration_minutes, pass_pct: bank.pass_pct,
-        color: bank.color, short_label: bank.short_label,
-        price_inr_paise: Math.round((bank.price_inr || 0) * 100),
-        sections: bank.sections ? JSON.stringify(bank.sections) : null,
-        audience: bank.audience || 'professional',
-        marking: bank.marking ? JSON.stringify(bank.marking) : null
-      });
-      const examId = getExamId.get(bank.slug).id;
-      deleteQuestions.run(examId);
+      await insertExam.run(
+        bank.slug, bank.name, bank.description,
+        bank.duration_minutes, bank.pass_pct,
+        bank.color, bank.short_label,
+        Math.round((bank.price_inr || 0) * 100),
+        bank.sections ? JSON.stringify(bank.sections) : null,
+        bank.audience || 'professional',
+        bank.marking ? JSON.stringify(bank.marking) : null
+      );
+      const examId = (await getExamId.get(bank.slug)).id;
+      await deleteQuestions.run(examId);
 
       // A sectioned exam fills each set section by section (in section order), from that section's own pool.
       const groups = bank.sections
@@ -778,6 +779,7 @@ function seed({ only } = {}){
       const explanations = Explanations.forSlug(bank.slug);
       const seqCounters = {}; // per set_number, running seq 1..n
       let unique = 0;
+      const cols = Array.from({ length: 12 }, () => []);   // set_number .. explanation
 
       for(const g of groups){
         unique += g.pool.length;
@@ -788,21 +790,22 @@ function seed({ only } = {}){
             const [[oa,ob,oc,od], newCorrect] = shuffleOptions([a,b,c,d], correct);
             const image = imageFile ? fs.readFileSync(path.join(bank.imageDir, imageFile)) : null;
             seqCounters[setNumber] = (seqCounters[setNumber] || 0) + 1;
-            insertQuestion.run(examId, setNumber, seqCounters[setNumber], text, oa, ob, oc, od, newCorrect, g.section,
-              image ? 'image/png' : null, image, explanations.get(text) || null);
+            [setNumber, seqCounters[setNumber], text, oa, ob, oc, od, newCorrect, g.section,
+              image ? 'image/png' : null, image, explanations.get(text) || null].forEach((v, i) => cols[i].push(v));
           });
       }
+      await insertQuestions.run(examId, ...cols);
 
       const perSet = groups.reduce((t, g) => t + Math.min(g.perSet, g.pool.length), 0);
       console.log(`Seeded "${bank.name}" — ${unique} unique questions across ${SET_COUNT} sets of ${perSet}`);
     }
   });
-  run();
+  await run();
 }
 
 if(require.main === module){
-  seed();
-  console.log('Seeding complete.');
+  seed().then(() => { console.log('Seeding complete.'); return db.disconnect(); })
+    .catch(err => { console.error(err); process.exit(1); });
 }
 
 module.exports = { seed, BANKS, ORIGINAL_SLUGS };

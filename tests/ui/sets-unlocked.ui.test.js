@@ -17,7 +17,7 @@ test.after(async () => { if(browser) await browser.close(); if(srv) srv.stop(); 
 test('admin opens all VITEEE sets; a student then sees no locked sets', async () => {
   const a = validUser();
   await srv.signUp(a);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', a.username);
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', a.username);
   const adminToken = (await srv.api('/auth/login', { method: 'POST', body: { email: a.email, password: a.password } })).data.token;
 
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -26,11 +26,11 @@ test('admin opens all VITEEE sets; a student then sees no locked sets', async ()
   await page.goto(srv.base + '/admin');
   await page.click('button:has-text("Certificates")');
   await page.locator('tr', { hasText: 'VITEEE' }).locator('button:has-text("Manage")').click();
-  const box = page.locator('label.adm-check:has-text("Open all practice sets") input');
+  const box = page.locator('label.adm-check:has-text("Open all practice sets from the start") input');
   await box.waitFor();
   assert.equal(await box.isChecked(), false);
   await box.check();
-  if(process.env.SHOT) await page.locator('.adm-field:has(label.adm-check:has-text("Open all practice sets"))').screenshot({ path: process.env.SHOT });
+  if(process.env.SHOT) await page.locator('.adm-field:has(label.adm-check:has-text("Open all practice sets from the start"))').screenshot({ path: process.env.SHOT });
   await page.click('button:has-text("Save changes")');
   await page.waitForSelector('text=Saved.');
   await ctx.close();

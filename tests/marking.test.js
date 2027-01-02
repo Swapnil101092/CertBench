@@ -1,7 +1,6 @@
 // VITEEE uses the real marking scheme (+4 correct, -1 wrong, 0 unanswered); IT exams keep percentage scoring.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { DatabaseSync } = require('node:sqlite');
 const { startServer, validUser } = require('./helpers');
 const Marking = require('../src/marking');
 
@@ -9,10 +8,9 @@ let srv;
 test.before(async () => { srv = await startServer(); });
 test.after(() => srv.stop());
 
-function correctIndexes(ids){
-  const d = new DatabaseSync(srv.dbPath, { readOnly: true });
-  try{ return Object.fromEntries(ids.map(id => [id, d.prepare('SELECT correct_index FROM questions WHERE id = ?').get(id).correct_index])); }
-  finally{ d.close(); }
+async function correctIndexes(ids){
+  const rows = await srv.query('SELECT id, correct_index FROM questions WHERE id = ANY(?::int[])', ids);
+  return Object.fromEntries(rows.map(r => [r.id, r.correct_index]));
 }
 
 test('Marking.score: +4 / -1 / 0, score % never below 0', () => {
@@ -39,7 +37,7 @@ test('a VITEEE attempt is graded +4 / -1 / 0, and the result and history show th
   const start = await srv.api('/exams/viteee/start', { method: 'POST', token, body: { setNumber: 1 } });
   assert.equal(start.status, 200);
   const qs = start.data.questions;
-  const key = correctIndexes(qs.map(q => q.id));
+  const key = await correctIndexes(qs.map(q => q.id));
   // 60 right, 20 wrong, 20 left blank (plus one junk answer, which counts as blank, not wrong).
   const answers = {};
   qs.slice(0, 60).forEach(q => { answers[q.id] = key[q.id]; });
@@ -66,7 +64,7 @@ test('lots of wrong answers can fail VITEEE even with many correct', async () =>
   await srv.api('/payments/enroll', { method: 'POST', token, body: { examSlug: 'viteee' } });
   const start = await srv.api('/exams/viteee/start', { method: 'POST', token, body: { setNumber: 1 } });
   const qs = start.data.questions;
-  const key = correctIndexes(qs.map(q => q.id));
+  const key = await correctIndexes(qs.map(q => q.id));
   const answers = {};
   qs.forEach((q, i) => { answers[q.id] = i < 55 ? key[q.id] : (key[q.id] + 1) % 4; });   // 55 right, 45 wrong
   const r = (await srv.api(`/exams/attempts/${start.data.attemptId}/submit`, { method: 'POST', token, body: { answers } })).data;
@@ -80,24 +78,11 @@ test('IT exams keep plain percentage scoring', async () => {
   assert.equal(free.marking, null);
   const start = await srv.api(`/exams/${free.slug}/start`, { method: 'POST', token, body: { setNumber: 1 } });
   const qs = start.data.questions;
-  const key = correctIndexes(qs.map(q => q.id));
+  const key = await correctIndexes(qs.map(q => q.id));
   const answers = {};
   qs.slice(0, 3).forEach(q => { answers[q.id] = (key[q.id] + 1) % 4; });
   const r = (await srv.api(`/exams/attempts/${start.data.attemptId}/submit`, { method: 'POST', token, body: { answers } })).data;
   assert.equal(r.marks, null);
   assert.equal(r.marking, null);
   assert.equal(r.scorePct, 0);
-});
-
-test('an existing database gets the VITEEE scheme on upgrade', async () => {
-  // A database from before marking schemes: no marking columns at all.
-  srv.sql('ALTER TABLE exams DROP COLUMN marking');
-  for(const c of ['marking', 'marks', 'max_marks']) srv.sql(`ALTER TABLE attempts DROP COLUMN ${c}`);
-  await srv.restart();
-  const token = (await srv.signUp(validUser({ accountType: 'student' }))).data.token;
-  const list = (await srv.api('/exams', { token })).data.exams;
-  assert.deepEqual(list.find(e => e.slug === 'viteee').marking, Marking.VITEEE);
-  // Results from before the upgrade still load, as percentage scores.
-  const old = (await srv.api('/exams/attempts/mine', { token })).data;
-  assert.ok(Array.isArray(old.attempts));
 });

@@ -211,6 +211,7 @@ function header(){
       tab('overview', 'Overview', ['overview']),
       tab('exams', 'Certificates', ['exams', 'exam', 'exam-new']),
       tab('users', 'Users', ['users', 'user', 'user-new']),
+      tab('plans', 'Plans & payments', ['plans']),
       tab('reviews', 'Reviews', ['reviews']),
       tab('settings', 'Site settings', ['settings'])
     ]),
@@ -234,6 +235,7 @@ function renderApp(){
   else if(S.view === 'user') main.appendChild(viewUser());
   else if(S.view === 'user-new') main.appendChild(viewUserNew());
   else if(S.view === 'reviews') main.appendChild(viewReviews());
+  else if(S.view === 'plans') main.appendChild(viewPlans());
   root.appendChild(main);
 }
 
@@ -246,6 +248,7 @@ function navigate(view){
     if(view === 'users') return loadUsers(1).then(function(){ S.view = 'users'; renderApp(); });
     if(view === 'user-new'){ S.view = 'user-new'; renderApp(); return Promise.resolve(); }
     if(view === 'reviews') return loadReviews().then(function(){ S.view = 'reviews'; renderApp(); });
+    if(view === 'plans') return loadPlans().then(function(){ S.view = 'plans'; renderApp(); });
     return Promise.resolve();
   })());
 }
@@ -265,7 +268,8 @@ function viewOverview(){
     ['Students', c.users], ['Active now (' + S.overview.activeWindowMinutes + ' min)', c.activeUsers],
     ['Certificates live', c.examsLive], ['Hidden / draft', c.examsHidden],
     ['Questions', c.questions], ['Completed attempts', c.attemptsCompleted],
-    ['Paid enrolments', c.paidEnrollments], ['Revenue', '₹' + Number(c.revenueInr).toLocaleString('en-IN')],
+    ['Paid enrolments', c.paidEnrollments], ['Passes sold', c.passesSold || 0], ['Passes running now', c.passesActive || 0],
+    ['Revenue', '₹' + Number(c.revenueInr).toLocaleString('en-IN')],
     ['Reviews to approve', c.reviewsPending || 0]
   ];
   var wrap = el('div', {});
@@ -433,7 +437,7 @@ function examFormFields(exam, creating){
     el('div', { class: 'adm-grid3' }, [
       field('durationMinutes', 'Time limit (minutes)', inputs.durationMinutes),
       field('passPct', 'Pass mark (%)', inputs.passPct),
-      field('priceInr', 'Price (₹)', inputs.priceInr, '0 = free')
+      field('priceInr', 'Price (₹)', inputs.priceInr, '0 = free. Any other amount makes it paid; while the Pay per test plan is on sale, students pay that plan\'s price (Plans tab).')
     ]),
     field('audience', 'Who is it for?', inputs.audience, 'Students and IT Professionals each see only their own certificates. Admins see all of them.'),
     el('div', { class: 'adm-field' }, [
@@ -1148,9 +1152,16 @@ function viewUser(){
   // ---- their enrolments and results
   var act = el('div', { class: 'adm-card' }, [ el('h2', {}, ['Enrolments']) ]);
   act.appendChild(D.enrollments.length ? el('div', { class: 'adm-table-wrap' }, [ el('table', { class: 'adm-table' }, [
-    el('thead', {}, [ el('tr', {}, ['Certificate', 'Amount', 'Status', 'Paid at (UTC)', 'Payment ID'].map(function(h){ return el('th', {}, [h]); })) ]),
+    el('thead', {}, [ el('tr', {}, ['Certificate', 'Amount', 'Status', 'Paid at (UTC)', 'Open until (UTC)', 'Payment ID'].map(function(h){ return el('th', {}, [h]); })) ]),
     el('tbody', {}, D.enrollments.map(function(e){
-      return el('tr', {}, [ el('td', {}, [e.exam]), el('td', {}, [rupees(e.amountInr) + (e.devMode && e.amountInr > 0 ? ' (test mode)' : '')]), el('td', {}, [e.status]), el('td', {}, [e.paidAt || '—']), el('td', { class: 'adm-mono' }, [e.paymentId || '—']) ]);
+      return el('tr', {}, [ el('td', {}, [e.exam]), el('td', {}, [rupees(e.amountInr) + (e.devMode && e.amountInr > 0 ? ' (test mode)' : '')]), el('td', {}, [e.status]), el('td', {}, [e.paidAt || '—']), el('td', {}, [e.status === 'paid' ? (e.expiresAt || 'No end date') : '—']), el('td', { class: 'adm-mono' }, [e.paymentId || '—']) ]);
+    }))
+  ]) ]) : el('p', { class: 'adm-hint' }, ['None.']));
+  act.appendChild(el('h2', {}, ['Passes']));
+  act.appendChild(D.passes && D.passes.length ? el('div', { class: 'adm-table-wrap' }, [ el('table', { class: 'adm-table' }, [
+    el('thead', {}, [ el('tr', {}, ['Plan', 'From (UTC)', 'Until (UTC)', 'Amount', 'Payment ID'].map(function(h){ return el('th', {}, [h]); })) ]),
+    el('tbody', {}, D.passes.map(function(p){
+      return el('tr', {}, [ el('td', {}, [p.plan]), el('td', {}, [p.startsAt]), el('td', {}, [p.expiresAt]), el('td', {}, [rupees(p.amountInr) + (p.devMode ? ' (test mode)' : '')]), el('td', { class: 'adm-mono' }, [p.paymentId || '—']) ]);
     }))
   ]) ]) : el('p', { class: 'adm-hint' }, ['None.']));
   act.appendChild(el('h2', {}, ['Latest results']));
@@ -1252,6 +1263,70 @@ function viewReviews(){
       ])
     ]));
   });
+  return wrap;
+}
+
+// ---------------------------------------------------------------- plans and payments
+function loadPlans(){
+  return Promise.all([api('/plans'), api('/payments')]).then(function(r){ S.plans = r[0].plans; S.plansAllFree = !!r[0].allFree; S.payments = r[1]; });
+}
+
+function viewPlans(){
+  var wrap = el('div', {});
+  wrap.appendChild(el('h1', { class: 'adm-h1' }, ['Plans & payments']));
+  wrap.appendChild(el('p', { class: 'adm-hint' }, ['Students pay once by UPI, card or net banking; nothing renews by itself. Pay per test opens one certificate; a pass opens every certificate for the student’s account type (Students or IT Professionals). A pass bought while another is running starts when that one ends. Purchases made before plans existed stay open for good.']));
+  if(S.plansAllFree) wrap.appendChild(el('p', { class: 'adm-note' }, ['“Make all certificates free” is on (Certificates tab), so nothing is on sale right now and these prices are not shown.']));
+
+  var card = el('div', { class: 'adm-card' }, [ el('h2', {}, ['Plans']) ]);
+  S.plans.forEach(function(p){
+    var price = el('input', { class: 'adm-input adm-narrow', type: 'number', min: '1', max: '100000', step: '1', value: String(p.pricePaise / 100), 'aria-label': p.name + ' price' });
+    var compare = el('input', { class: 'adm-input adm-narrow', type: 'number', min: '0', max: '100000', step: '1', value: p.comparePaise ? String(p.comparePaise / 100) : '', placeholder: 'none', 'aria-label': p.name + ' struck-through price' });
+    var days = el('input', { class: 'adm-input adm-narrow', type: 'number', min: '1', max: '3660', step: '1', value: String(p.days), 'aria-label': p.name + ' days' });
+    var active = el('input', { type: 'checkbox' }); active.checked = p.active;
+    var err = el('div', { class: 'adm-err' });
+    var save = el('button', { class: 'btn btn-primary adm-small', type: 'button', onclick: function(){
+      err.textContent = '';
+      var body = { price: Number(price.value), comparePrice: compare.value === '' ? null : Number(compare.value), days: Number(days.value), active: active.checked };
+      api('/plans/' + p.code, { method: 'PUT', body: body }).then(function(d){
+        S.plans = d.plans; toast(p.name + ' saved.', 'ok'); renderApp();
+      }).catch(function(e){
+        var f = e.data && e.data.fields ? e.data.fields : null;
+        err.textContent = f ? Object.keys(f).map(function(k){ return f[k]; }).join(' ') : (e.message || 'Could not save.');
+      });
+    } }, ['Save']);
+    card.appendChild(el('div', { class: 'adm-plan-row' }, [
+      el('div', { class: 'adm-plan-name' }, [ el('b', {}, [p.name]), el('div', { class: 'adm-hint' }, [p.kind === 'pass' ? 'Pass: every certificate' : 'One certificate']) ]),
+      el('label', {}, ['Price (₹)', price]),
+      el('label', {}, ['Struck-through (₹)', compare]),
+      el('label', {}, ['Days', days]),
+      el('label', { class: 'adm-check' }, [active, ' On sale']),
+      save, err
+    ]));
+  });
+  wrap.appendChild(card);
+
+  var pay = S.payments;
+  var hook = el('div', { class: 'adm-card' }, [ el('h2', {}, ['Razorpay webhook']) ]);
+  hook.appendChild(el('p', { class: 'adm-hint' }, pay.webhook.configured
+    ? ['Set up. ', pay.webhook.last ? 'Last event: ' + pay.webhook.last.type + ' at ' + pay.webhook.last.received_at + ' UTC (' + (pay.webhook.last.result || 'not handled yet') + ').' : 'No events received yet.']
+    : ['Not set up: RAZORPAY_WEBHOOK_SECRET is missing on the server, so payments only count when the student’s browser reports back. See the README for the steps.']));
+  wrap.appendChild(hook);
+
+  var list = el('div', { class: 'adm-card' }, [ el('h2', {}, ['Latest payments']) ]);
+  list.appendChild(pay.payments.length ? el('div', { class: 'adm-table-wrap' }, [ el('table', { class: 'adm-table' }, [
+    el('thead', {}, [ el('tr', {}, ['When (UTC)', 'Student', 'For', 'Amount', 'Status', 'Payment ID'].map(function(h){ return el('th', {}, [h]); })) ]),
+    el('tbody', {}, pay.payments.map(function(x){
+      return el('tr', {}, [
+        el('td', {}, [x.createdAt]),
+        el('td', {}, [x.user ? x.user.name + ' (' + x.user.email + ')' : '—']),
+        el('td', {}, [(x.kind === 'pass' ? 'Pass: ' : x.kind === 'cart' ? 'Cart: ' : '') + x.what]),
+        el('td', {}, [rupees(x.amountInr) + (x.devMode ? ' (test mode)' : '')]),
+        el('td', {}, [x.status]),
+        el('td', { class: 'adm-mono' }, [x.paymentId || '—'])
+      ]);
+    }))
+  ]) ]) : el('p', { class: 'adm-hint' }, ['No payments yet.']));
+  wrap.appendChild(list);
   return wrap;
 }
 

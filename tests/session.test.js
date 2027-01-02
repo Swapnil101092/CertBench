@@ -35,9 +35,9 @@ test('a login lasts 7 days, renews once a day old, and an ended one answers sess
     assert.equal(r.data.code, 'session_expired');
 
     // Ended by a password change / admin sign-out: same answer, and no renewal for it.
-    srv.sql('UPDATE users SET token_version = token_version + 1 WHERE id = ?', p.sub);
+    await srv.sql('UPDATE users SET token_version = token_version + 1 WHERE id = ?', p.sub);
     r = await fetch(srv.base + '/api/auth/me', { headers: { authorization: 'Bearer ' + old } });
     assert.equal(r.status, 401);
     assert.equal(r.headers.get('x-session-token'), null);
-  } finally { srv.stop(); }
+  } finally { await srv.stop(); }
 });

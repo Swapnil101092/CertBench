@@ -30,9 +30,9 @@ function siteOrigin(req){
   return req.protocol + '://' + req.get('host');
 }
 
-function findExam(slug){
+async function findExam(slug){
   if(!/^[a-z0-9-]{1,80}$/i.test(String(slug || ''))) return null;
-  return db.prepare('SELECT slug, name, description FROM exams WHERE slug = ? AND active = 1').get(slug) || null;
+  return (await db.prepare('SELECT slug, name, description FROM exams WHERE slug = ? AND active = 1').get(slug)) || null;
 }
 
 function metaTags({ title, description, url, image }){

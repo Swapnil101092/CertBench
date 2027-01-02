@@ -18,7 +18,7 @@ test.after(async () => { if(browser) await browser.close(); if(srv) srv.stop(); 
 async function account(opts){
   const u = validUser(opts && opts.admin ? {} : { accountType: 'professional' });
   await srv.signUp(u);
-  if(opts && opts.admin) srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
+  if(opts && opts.admin) await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
   const token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   return { u, token };
 }
@@ -116,7 +116,7 @@ test('after signing in, Back does not show the sign-in or sign-up screens again'
 test('a login that ends while the site is open goes straight to sign-in with a note', async () => {
   const { page, ctx, u } = await signedInPage();
   let dialogs = 0; page.on('dialog', d => { dialogs++; d.dismiss(); });
-  srv.sql('UPDATE users SET token_version = token_version + 1 WHERE username = ?', u.username);
+  await srv.sql('UPDATE users SET token_version = token_version + 1 WHERE username = ?', u.username);
   await page.click('button:has-text("Choose a practice set")');
   await page.waitForSelector('.login-notice:has-text("Your session has ended")');
   assert.ok(await page.isVisible('#login-email'));

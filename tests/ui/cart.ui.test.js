@@ -19,9 +19,10 @@ test('cart: add two paid certificates, see the total, pay once, both unlock', as
   await srv.signUp(u);
   const token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   const exams = (await srv.api('/exams', { token })).data.exams;
+  // Both sell at the per-test plan price (₹99 each).
   const [a, b] = exams;
-  srv.sql('UPDATE exams SET price_inr_paise = 19900 WHERE slug = ?', a.slug);
-  srv.sql('UPDATE exams SET price_inr_paise = 29900 WHERE slug = ?', b.slug);
+  await srv.sql('UPDATE exams SET price_inr_paise = 19900 WHERE slug = ?', a.slug);
+  await srv.sql('UPDATE exams SET price_inr_paise = 29900 WHERE slug = ?', b.slug);
 
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await ctx.addInitScript(t => { try{ localStorage.setItem('certbench-token', t); }catch(e){} }, token);
@@ -39,7 +40,7 @@ test('cart: add two paid certificates, see the total, pay once, both unlock', as
   assert.match(await card(a.name).locator('.cart-toggle').textContent(), /In cart/);
   assert.match(await card(a.name).locator('.btn-primary').textContent(), /Go to cart/);
   assert.equal((await page.textContent('.cart-btn .cart-count')).trim(), '2');
-  assert.match(await page.textContent('.cart-bar'), /2 certificates.*₹498/);
+  assert.match(await page.textContent('.cart-bar'), /2 certificates.*₹198/);
 
   // Removing and re-adding toggles; the cart survives a reload.
   await card(b.name).locator('.cart-toggle').click();
@@ -53,7 +54,7 @@ test('cart: add two paid certificates, see the total, pay once, both unlock', as
   await card(a.name).locator('.cart-go').click();   // "Go to cart" on the card (the account menu has Cart too)
   await page.waitForSelector('h1:has-text("Your cart")');
   assert.equal(await page.locator('.cart-item').count(), 2);
-  assert.match(await page.textContent('.cart-sum-total'), /₹498/);
+  assert.match(await page.textContent('.cart-sum-total'), /₹198/);
   await page.click('.cart-pay');
   await page.waitForSelector('.cart-notice');
   assert.match(await page.textContent('.cart-notice'), /Unlocked 2 certificates/);
@@ -61,8 +62,8 @@ test('cart: add two paid certificates, see the total, pay once, both unlock', as
   assert.equal(await page.locator('.cart-btn .cart-count').count(), 0);
 
   await page.click('button:has-text("Browse certificates")');
-  assert.match(await card(a.name).textContent(), /Enrolled/);
-  assert.match(await card(b.name).textContent(), /Enrolled/);
+  assert.match(await card(a.name).textContent(), /Open until/);
+  assert.match(await card(b.name).textContent(), /Open until/);
   assert.equal(await card(a.name).locator('.cart-toggle').count(), 0, 'bought exams cannot be added again');
   await ctx.close();
 });

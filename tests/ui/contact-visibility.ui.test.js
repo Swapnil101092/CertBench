@@ -13,7 +13,7 @@ test.before(async () => {
   browser = await chromium.launch(executablePath ? { executablePath } : {});
   const u = validUser();
   await srv.signUp(u);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
   token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
 });
 test.after(async () => { if(browser) await browser.close(); if(srv) srv.stop(); });

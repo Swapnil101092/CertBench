@@ -34,17 +34,17 @@ const EMAIL_RE = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0
 const PHONE_RE = /^\+?[0-9][0-9 ()-]{5,18}[0-9]$/;
 const CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/;   // everything except tab / newline / carriage return
 
-function getRaw(){
+async function getRaw(){
   const out = { ...DEFAULTS };
-  for(const row of db.prepare('SELECT name, value FROM settings').all()){
+  for(const row of await db.prepare('SELECT name, value FROM settings').all()){
     if(row.name in DEFAULTS) out[row.name] = row.value;
   }
   return out;
 }
 
 // What the admin form edits (blank fields shown as blank so they can see what is custom).
-function getForAdmin(){
-  const r = getRaw();
+async function getForAdmin(){
+  const r = await getRaw();
   return {
     promoEnabled: r.promo_enabled === '1',
     promoText: r.promo_text,
@@ -66,7 +66,7 @@ function getForAdmin(){
     chatEnabled: r.chat_enabled === '1',
     chatDailyLimit: Number(r.chat_daily_limit) || 20,
     chatAi: require('./chat').aiConfigured(),
-    chatAiAnswersToday: require('./chat').aiAnswersToday(),
+    chatAiAnswersToday: await require('./chat').aiAnswersToday(),
     defaults: { aboutText: DEFAULT_ABOUT }
   };
 }
@@ -74,24 +74,24 @@ function getForAdmin(){
 // What the public website reads (no login needed).
 // Home page "Learners" figure: the real number of accounts, rounded DOWN to a round figure
 // (so "120+" always means at least 120). Below 50 it is left out rather than showing a tiny number.
-function learnersShown(){
-  const n = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+async function learnersShown(){
+  const n = (await db.prepare('SELECT COUNT(*) AS n FROM users').get()).n;
   if(n < 50) return null;
   const step = n >= 10000 ? 1000 : n >= 1000 ? 100 : 10;
   return Math.floor(n / step) * step;
 }
 
-function getPublic(){
-  const r = getRaw();
+async function getPublic(){
+  const r = await getRaw();
   const aboutSource = r.about_text.trim() ? r.about_text : DEFAULT_ABOUT;
   return {
     promo: { enabled: r.promo_enabled === '1', text: r.promo_text.trim() },
     visitorCounter: { enabled: r.visitor_counter_enabled === '1' },
     allSetsOpen: r.all_sets_open === '1',
-    learners: learnersShown(),
+    learners: await learnersShown(),
     chat: { enabled: r.chat_enabled === '1', ai: r.chat_enabled === '1' && require('./chat').aiConfigured() },
     about: aboutSource.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean),
-    aboutPhotos: photos.list().map(p => ({ id: p.id, caption: p.caption, url: p.url })),
+    aboutPhotos: (await photos.list()).map(p => ({ id: p.id, caption: p.caption, url: p.url })),
     // Hidden details are left out entirely, not just hidden by the page.
     contact: r.contact_enabled === '1' ? {
       enabled: true,
@@ -190,43 +190,47 @@ function validate(input){
   return { errors, clean };
 }
 
-function save(clean){
+async function save(clean){
   const up = db.prepare('INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value');
-  db.transaction(() => { for(const [k, v] of Object.entries(clean)) up.run(k, v); })();
+  await db.transaction(async () => { for(const [k, v] of Object.entries(clean)) await up.run(k, v); })();
 }
 
 // "Make all certificates free": while on, every exam costs 0 without touching its saved price,
 // so switching it off brings the prices back.
-function allFree(){
-  const row = db.prepare("SELECT value FROM settings WHERE name = 'all_free'").get();
+async function allFree(){
+  const row = await db.prepare("SELECT value FROM settings WHERE name = 'all_free'").get();
   return !!row && row.value === '1';
 }
-// The price a student pays right now, in paise.
-function pricePaise(exam){
-  return allFree() ? 0 : exam.price_inr_paise;
+// The price a student pays right now for one certificate, in paise. An exam with a saved price of 0 is
+// free; any other exam costs the per-test plan's price (Admin → Plans), or its own saved price if
+// that plan is switched off.
+async function pricePaise(exam){
+  if((await allFree()) || !(exam.price_inr_paise > 0)) return 0;
+  const single = await require('./plans').single();
+  return single ? single.pricePaise : exam.price_inr_paise;
 }
 
 // "Open all practice sets for every exam": while on (the default), nobody has to pass Set N to
 // start Set N+1 on any exam. Off: each exam's own "Open all practice sets" box decides.
-function allSetsOpen(){
-  const row = db.prepare("SELECT value FROM settings WHERE name = 'all_sets_open'").get();
+async function allSetsOpen(){
+  const row = await db.prepare("SELECT value FROM settings WHERE name = 'all_sets_open'").get();
   return row ? row.value === '1' : DEFAULTS.all_sets_open === '1';
 }
-function setsOpen(exam){
-  return !!exam.sets_unlocked || allSetsOpen();
+async function setsOpen(exam){
+  return !!exam.sets_unlocked || (await allSetsOpen());
 }
 
-function chatEnabled(){ return getRaw().chat_enabled === '1'; }
-function chatDailyLimit(){ return Number(getRaw().chat_daily_limit) || 20; }
+async function chatEnabled(){ return (await getRaw()).chat_enabled === '1'; }
+async function chatDailyLimit(){ return Number((await getRaw()).chat_daily_limit) || 20; }
 
 // Where "new sign-up" alerts go: [] when switched off.
-function signupAlertRecipients(){
-  const r = getRaw();
+async function signupAlertRecipients(){
+  const r = await getRaw();
   if(r.signup_alert_enabled !== '1') return [];
   if(r.signup_alert_email.trim()) return [r.signup_alert_email.trim()];
   // Every admin: the ADMIN_EMAILS host setting plus each account marked admin in the database.
   const all = [...require('./auth').adminEmailList(),
-    ...db.prepare("SELECT email FROM users WHERE is_admin = 1 AND email IS NOT NULL AND email <> ''").all().map(u => u.email)];
+    ...(await db.prepare("SELECT email FROM users WHERE is_admin = 1 AND email IS NOT NULL AND email <> ''").all()).map(u => u.email)];
   const seen = new Set();
   return all.filter(e => { const k = e.trim().toLowerCase(); if(seen.has(k)) return false; seen.add(k); return true; });
 }

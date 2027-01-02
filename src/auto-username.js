@@ -11,11 +11,11 @@ function base(email){
   return b.replace(/[._]+$/, '');
 }
 
-function autoUsername(email){
+async function autoUsername(email){
   const b = base(email);
-  const taken = (u) => RESERVED_USERNAMES.has(u) || !!db.prepare('SELECT 1 FROM users WHERE username = ?').get(u);
-  if(!taken(b)) return b;
-  for(let i = 2; i < 100000; i++){ if(!taken(b + i)) return b + i; }
+  const taken = async (u) => RESERVED_USERNAMES.has(u) || !!(await db.prepare('SELECT 1 FROM users WHERE username = ?').get(u));
+  if(!(await taken(b))) return b;
+  for(let i = 2; i < 100000; i++){ if(!(await taken(b + i))) return b + i; }
   return b + Date.now();
 }
 

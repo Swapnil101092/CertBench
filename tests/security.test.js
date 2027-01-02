@@ -13,7 +13,7 @@ test('every page carries the security headers, and no open CORS', async () => {
       assert.equal(r.headers.get('x-powered-by'), null, p);
       assert.equal(r.headers.get('access-control-allow-origin'), null, p);
     }
-  } finally { srv.stop(); }
+  } finally { await srv.stop(); }
 });
 
 test('on a live server, missing Razorpay keys never make paid exams free', async () => {
@@ -30,7 +30,7 @@ test('on a live server, missing Razorpay keys never make paid exams free', async
     const cart = await srv.api('/payments/cart/checkout', { method: 'POST', token, body: { examSlugs: [paid.slug] } });
     assert.equal(cart.status, 502);
     assert.equal((await srv.api(`/exams/${paid.slug}/sets`, { token })).status, 402);
-  } finally { srv.stop(); }
+  } finally { await srv.stop(); }
 });
 
 test('starting practice sets is rate limited per account', async () => {
@@ -42,5 +42,5 @@ test('starting practice sets is rate limited per account', async () => {
     for(let i = 0; i < 41; i++) codes.push((await srv.api(`/exams/${free.slug}/start`, { method: 'POST', token, body: { setNumber: 1 } })).status);
     assert.equal(codes.filter(c => c === 200).length, 40);
     assert.equal(codes[40], 429);
-  } finally { srv.stop(); }
+  } finally { await srv.stop(); }
 });

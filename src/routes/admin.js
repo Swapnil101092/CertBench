@@ -10,6 +10,8 @@ const photos = require('../photos');
 const Sections = require('../sections');
 const Audience = require('../audience');
 const { autoUsername } = require('../auto-username');
+const Plans = require('../plans');
+const Access = require('../access');
 
 const router = express.Router();
 router.use(requireAdmin);          // every route below needs a logged-in admin (checked in the database each time)
@@ -18,13 +20,13 @@ const SET_COUNT = 5;
 const MAX_IMAGE_BYTES = 1024 * 1024;   // per question image, after the admin page has resized it
 const CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f]/;
 
-function audit(req, action, detail){
-  db.prepare('INSERT INTO admin_audit (user_id, username, action, detail) VALUES (?, ?, ?, ?)')
-    .run(req.adminUser.id, req.adminUser.username, action, String(detail || '').slice(0, 300));
+async function audit(req, action, detail){
+  (await db.prepare('INSERT INTO admin_audit (user_id, username, action, detail) VALUES (?, ?, ?, ?)')
+    .run(req.adminUser.id, req.adminUser.username, action, String(detail || '').slice(0, 300)));
 }
 function toId(v){
   const n = Number(v);
-  return Number.isInteger(n) && n > 0 ? n : null;
+  return db.validId(n) ? n : null;
 }
 function fail(res, status, error, extra){
   return res.status(status).json(Object.assign({ error }, extra || {}));
@@ -32,14 +34,14 @@ function fail(res, status, error, extra){
 
 // ---------------------------------------------------------------- certificates (exams)
 
-function describeExams(onlyId){
+async function describeExams(onlyId){
   const exams = onlyId
-    ? db.prepare('SELECT * FROM exams WHERE id = ?').all(onlyId)
-    : db.prepare('SELECT * FROM exams ORDER BY id').all();
-  const setRows = db.prepare('SELECT exam_id, set_number, COUNT(*) AS c FROM questions WHERE active = 1 GROUP BY exam_id, set_number').all();
-  const paidRows = db.prepare("SELECT exam_id, COUNT(*) AS c FROM enrollments WHERE status = 'paid' AND amount_paise > 0 GROUP BY exam_id").all();
-  const attemptRows = db.prepare('SELECT exam_id, COUNT(*) AS c FROM attempts WHERE finished_at IS NOT NULL GROUP BY exam_id').all();
-  const sectionRows = db.prepare('SELECT exam_id, set_number, section, COUNT(*) AS c FROM questions WHERE active = 1 GROUP BY exam_id, set_number, section').all();
+    ? (await db.prepare('SELECT * FROM exams WHERE id = ?').all(onlyId))
+    : (await db.prepare('SELECT * FROM exams ORDER BY id').all());
+  const setRows = (await db.prepare('SELECT exam_id, set_number, COUNT(*) AS c FROM questions WHERE active = 1 GROUP BY exam_id, set_number').all());
+  const paidRows = (await db.prepare("SELECT exam_id, COUNT(*) AS c FROM enrollments WHERE status = 'paid' AND amount_paise > 0 GROUP BY exam_id").all());
+  const attemptRows = (await db.prepare('SELECT exam_id, COUNT(*) AS c FROM attempts WHERE finished_at IS NOT NULL GROUP BY exam_id').all());
+  const sectionRows = (await db.prepare('SELECT exam_id, set_number, section, COUNT(*) AS c FROM questions WHERE active = 1 GROUP BY exam_id, set_number, section').all());
   return exams.map(e => {
     const sections = Sections.parse(e.sections);
     // Per section, how many questions each set has (questions with a missing/unknown section count
@@ -72,7 +74,7 @@ function describeExams(onlyId){
   });
 }
 
-function validateExam(body, creating){
+async function validateExam(body, creating){
   const errors = {};
   const v = {};
   const b = body || {};
@@ -82,7 +84,7 @@ function validateExam(body, creating){
     const slug = str(b.slug).toLowerCase();
     if(!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length < 2 || slug.length > 40){
       errors.slug = 'Use 2-40 lowercase letters, numbers and single hyphens (e.g. "azure-ai-900").';
-    } else if(db.prepare('SELECT 1 FROM exams WHERE slug = ?').get(slug)){
+    } else if((await db.prepare('SELECT 1 FROM exams WHERE slug = ?').get(slug))){
       errors.slug = 'That short name is already used by another certificate.';
     } else v.slug = slug;
   }
@@ -137,60 +139,60 @@ function validateExam(body, creating){
   return { errors, values: v };
 }
 
-router.get('/exams', (req, res) => {
-  res.json({ exams: describeExams(), allFree: settings.allFree(), allSetsOpen: settings.allSetsOpen() });
+router.get('/exams', async (req, res) => {
+  res.json({ exams: (await describeExams()), allFree: (await settings.allFree()), allSetsOpen: (await settings.allSetsOpen()) });
 });
 
-router.get('/exams/:id', (req, res) => {
+router.get('/exams/:id', async (req, res) => {
   const id = toId(req.params.id);
-  const list = id ? describeExams(id) : [];
+  const list = id ? (await describeExams(id)) : [];
   if(!list.length) return fail(res, 404, 'Certificate not found.');
   res.json({ exam: list[0] });
 });
 
-router.post('/exams', (req, res) => {
-  const { errors, values } = validateExam(req.body, true);
+router.post('/exams', async (req, res) => {
+  const { errors, values } = (await validateExam(req.body, true));
   if(Object.keys(errors).length) return fail(res, 400, 'Please fix the highlighted fields.', { fields: errors });
   // New certificates start hidden ("draft") until they have questions and you publish them.
-  const info = db.prepare(`
+  const info = (await db.prepare(`
     INSERT INTO exams (slug, name, description, duration_minutes, pass_pct, color, short_label, price_inr_paise, sections, audience, sets_unlocked, active, source)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'admin')
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'admin') RETURNING id
   `).run(values.slug, values.name, values.description, values.duration_minutes, values.pass_pct, values.color, values.short_label, values.price_inr_paise,
-    values.sections ? JSON.stringify(values.sections) : null, values.audience || 'professional', values.sets_unlocked || 0);
-  audit(req, 'exam.create', `${values.slug} ("${values.name}")`);
-  res.status(201).json({ exam: describeExams(info.lastInsertRowid)[0] });
+    values.sections ? JSON.stringify(values.sections) : null, values.audience || 'professional', values.sets_unlocked || 0));
+  (await audit(req, 'exam.create', `${values.slug} ("${values.name}")`));
+  res.status(201).json({ exam: (await describeExams(info.lastInsertRowid))[0] });
 });
 
-router.put('/exams/:id', (req, res) => {
+router.put('/exams/:id', async (req, res) => {
   const id = toId(req.params.id);
-  const exam = id && db.prepare('SELECT * FROM exams WHERE id = ?').get(id);
+  const exam = id && (await db.prepare('SELECT * FROM exams WHERE id = ?').get(id));
   if(!exam) return fail(res, 404, 'Certificate not found.');
   if(req.body && req.body.slug !== undefined && String(req.body.slug).toLowerCase() !== exam.slug){
     return fail(res, 400, 'The short name (slug) cannot be changed after a certificate is created.', { fields: { slug: 'Cannot be changed.' } });
   }
-  const { errors, values } = validateExam(req.body, false);
+  const { errors, values } = (await validateExam(req.body, false));
   if(Object.keys(errors).length) return fail(res, 400, 'Please fix the highlighted fields.', { fields: errors });
   // A section renamed in place (same position, old name no longer used) takes its questions with it.
   const before = Sections.parse(exam.sections) || [];
   const after = values.sections || [];
   const renames = before.map((s, i) => after[i] && after[i].name !== s.name && !after.some(a => a.name === s.name) ? [s.name, after[i].name] : null).filter(Boolean);
-  db.transaction(() => {
-    db.prepare(`
+  await db.transaction(async () => {
+    (await db.prepare(`
       UPDATE exams SET name = ?, description = ?, duration_minutes = ?, pass_pct = ?, color = ?, short_label = ?, price_inr_paise = ?, sections = ?, audience = ?,
                        sets_unlocked = ?, source = 'admin'
       WHERE id = ?
     `).run(values.name, values.description, values.duration_minutes, values.pass_pct, values.color, values.short_label, values.price_inr_paise,
       values.sections ? JSON.stringify(values.sections) : null, values.audience || exam.audience,
-      values.sets_unlocked !== undefined ? values.sets_unlocked : exam.sets_unlocked, id);
-    for(const [from, to] of renames) db.prepare('UPDATE questions SET section = ? WHERE exam_id = ? AND section = ?').run(to, id, from);
+      values.sets_unlocked !== undefined ? values.sets_unlocked : exam.sets_unlocked, id));
+    for(const [from, to] of renames) (await db.prepare('UPDATE questions SET section = ? WHERE exam_id = ? AND section = ?').run(to, id, from));
   })();
-  audit(req, 'exam.update', `${exam.slug}`);
-  res.json({ exam: describeExams(id)[0] });
+  (await audit(req, 'exam.update', `${exam.slug}`));
+  res.json({ exam: (await describeExams(id))[0] });
 });
 
-router.post('/exams/:id/publish', (req, res) => {
+router.post('/exams/:id/publish', async (req, res) => {
   const id = toId(req.params.id);
-  const exam = id && describeExams(id)[0];
+  const exam = id && (await describeExams(id))[0];
   if(!exam) return fail(res, 404, 'Certificate not found.');
   if(typeof (req.body || {}).active !== 'boolean') return fail(res, 400, 'Send { "active": true } or { "active": false }.');
   const active = req.body.active;
@@ -200,14 +202,14 @@ router.post('/exams/:id/publish', (req, res) => {
       return fail(res, 400, `Every set needs at least one question before students can see this certificate. Empty: Set ${emptySets.join(', Set ')}.`, { emptySets });
     }
   }
-  db.prepare("UPDATE exams SET active = ?, source = 'admin' WHERE id = ?").run(active ? 1 : 0, id);
-  audit(req, active ? 'exam.publish' : 'exam.hide', exam.slug);
-  res.json({ exam: describeExams(id)[0] });
+  (await db.prepare("UPDATE exams SET active = ?, source = 'admin' WHERE id = ?").run(active ? 1 : 0, id));
+  (await audit(req, active ? 'exam.publish' : 'exam.hide', exam.slug));
+  res.json({ exam: (await describeExams(id))[0] });
 });
 
-router.delete('/exams/:id', (req, res) => {
+router.delete('/exams/:id', async (req, res) => {
   const id = toId(req.params.id);
-  const exam = id && describeExams(id)[0];
+  const exam = id && (await describeExams(id))[0];
   if(!exam) return fail(res, 404, 'Certificate not found.');
   const confirmName = typeof (req.body || {}).confirmName === 'string' ? req.body.confirmName.trim() : '';
   if(confirmName !== exam.name) return fail(res, 400, 'Type the certificate name exactly to confirm deletion.');
@@ -215,8 +217,8 @@ router.delete('/exams/:id', (req, res) => {
     return fail(res, 409, `${exam.paidEnrollments} student(s) have paid for this certificate, so it can't be deleted. Use "Hide" instead: students lose access while it's hidden, and all their payment and result records are kept.`, { paidEnrollments: exam.paidEnrollments });
   }
   // Cascades to its questions, attempts and enrollments (none of the enrollments are paid).
-  db.prepare('DELETE FROM exams WHERE id = ?').run(id);
-  audit(req, 'exam.delete', `${exam.slug} ("${exam.name}"), ${exam.totalQuestions} questions, ${exam.attempts} attempts`);
+  (await db.prepare('DELETE FROM exams WHERE id = ?').run(id));
+  (await audit(req, 'exam.delete', `${exam.slug} ("${exam.name}"), ${exam.totalQuestions} questions, ${exam.attempts} attempts`));
   res.json({ deleted: true });
 });
 
@@ -277,9 +279,9 @@ function questionKey(text, imageBytes){
   return String(text).trim().toLowerCase() + '|' + (imageBytes || 0);
 }
 
-function setCountsFor(examId){
+async function setCountsFor(examId){
   const counts = Array(SET_COUNT).fill(0);
-  for(const r of db.prepare('SELECT set_number, COUNT(*) AS c FROM questions WHERE exam_id = ? AND active = 1 GROUP BY set_number').all(examId)){
+  for(const r of (await db.prepare('SELECT set_number, COUNT(*) AS c FROM questions WHERE exam_id = ? AND active = 1 GROUP BY set_number').all(examId))){
     if(r.set_number >= 1 && r.set_number <= SET_COUNT) counts[r.set_number - 1] = r.c;
   }
   return counts;
@@ -289,26 +291,26 @@ function leastFullSet(counts){
   for(let i = 1; i < counts.length; i++) if(counts[i] < counts[best]) best = i;
   return best + 1;
 }
-function insertQuestion(examId, setNumber, clean){
-  const seq = db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM questions WHERE exam_id = ? AND set_number = ?').get(examId, setNumber).n;
-  db.prepare(`
+async function insertQuestion(examId, setNumber, clean){
+  const seq = (await db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM questions WHERE exam_id = ? AND set_number = ?').get(examId, setNumber)).n;
+  (await db.prepare(`
     INSERT INTO questions (exam_id, set_number, seq, text, option_a, option_b, option_c, option_d, correct_index, section, image_mime, image_data, explanation, active)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `).run(examId, setNumber, seq, clean.text, clean.options[0], clean.options[1], clean.options[2], clean.options[3], clean.correctIndex,
-    clean.section, clean.image ? clean.image.mime : null, clean.image ? clean.image.buf : null, clean.explanation);
+    clean.section, clean.image ? clean.image.mime : null, clean.image ? clean.image.buf : null, clean.explanation));
 }
-function markAdminManaged(examId){
-  db.prepare("UPDATE exams SET source = 'admin' WHERE id = ?").run(examId);
+async function markAdminManaged(examId){
+  (await db.prepare("UPDATE exams SET source = 'admin' WHERE id = ?").run(examId));
 }
 
-router.get('/exams/:id/questions', (req, res) => {
+router.get('/exams/:id/questions', async (req, res) => {
   const id = toId(req.params.id);
-  if(!id || !db.prepare('SELECT 1 FROM exams WHERE id = ?').get(id)) return fail(res, 404, 'Certificate not found.');
-  const rows = db.prepare(`
+  if(!id || !(await db.prepare('SELECT 1 FROM exams WHERE id = ?').get(id))) return fail(res, 404, 'Certificate not found.');
+  const rows = (await db.prepare(`
     SELECT id, set_number, seq, text, option_a, option_b, option_c, option_d, correct_index, section, explanation,
            COALESCE(length(image_data), 0) AS image_bytes
     FROM questions WHERE exam_id = ? AND active = 1 ORDER BY set_number, seq
-  `).all(id);
+  `).all(id));
   const setsByKey = new Map();
   for(const r of rows){
     const k = questionKey(r.text, r.image_bytes);
@@ -326,90 +328,90 @@ router.get('/exams/:id/questions', (req, res) => {
 });
 
 // The image attached to a question, as a data URL (loaded on demand so the question list stays small).
-router.get('/questions/:id/image', (req, res) => {
+router.get('/questions/:id/image', async (req, res) => {
   const id = toId(req.params.id);
-  const row = id && db.prepare('SELECT image_mime, image_data FROM questions WHERE id = ?').get(id);
+  const row = id && (await db.prepare('SELECT image_mime, image_data FROM questions WHERE id = ?').get(id));
   if(!row) return fail(res, 404, 'Question not found.');
   res.json({ image: Sections.imageUrl(row) });
 });
 
-router.post('/exams/:id/questions', (req, res) => {
+router.post('/exams/:id/questions', async (req, res) => {
   const id = toId(req.params.id);
-  const exam = id && db.prepare('SELECT * FROM exams WHERE id = ?').get(id);
+  const exam = id && (await db.prepare('SELECT * FROM exams WHERE id = ?').get(id));
   if(!exam) return fail(res, 404, 'Certificate not found.');
   const { error, clean } = validateQuestion(req.body || {}, exam);
   if(error) return fail(res, 400, error);
 
-  const counts = setCountsFor(id);
+  const counts = (await setCountsFor(id));
   let setNumber;
   const wanted = (req.body || {}).set;
   if(wanted === 'auto' || wanted === undefined) setNumber = leastFullSet(counts);
   else if(Number.isInteger(wanted) && wanted >= 1 && wanted <= SET_COUNT) setNumber = wanted;
   else return fail(res, 400, `Choose a set from 1 to ${SET_COUNT}, or "auto".`);
 
-  const dup = db.prepare('SELECT 1 FROM questions WHERE exam_id = ? AND set_number = ? AND active = 1 AND lower(trim(text)) = ? AND COALESCE(length(image_data), 0) = ?')
-    .get(id, setNumber, clean.text.toLowerCase(), clean.image ? clean.image.buf.length : 0);
+  const dup = (await db.prepare('SELECT 1 FROM questions WHERE exam_id = ? AND set_number = ? AND active = 1 AND lower(trim(text)) = ? AND COALESCE(length(image_data), 0) = ?')
+    .get(id, setNumber, clean.text.toLowerCase(), clean.image ? clean.image.buf.length : 0));
   if(dup) return fail(res, 400, `Set ${setNumber} already contains this exact question.`);
 
-  insertQuestion(id, setNumber, clean);
-  markAdminManaged(id);
-  audit(req, 'question.add', `${exam.slug} set ${setNumber}`);
+  (await insertQuestion(id, setNumber, clean));
+  (await markAdminManaged(id));
+  (await audit(req, 'question.add', `${exam.slug} set ${setNumber}`));
   res.status(201).json({ added: true, set: setNumber });
 });
 
-router.put('/questions/:id', (req, res) => {
+router.put('/questions/:id', async (req, res) => {
   const id = toId(req.params.id);
-  const row = id && db.prepare('SELECT * FROM questions WHERE id = ? AND active = 1').get(id);
+  const row = id && (await db.prepare('SELECT * FROM questions WHERE id = ? AND active = 1').get(id));
   if(!row) return fail(res, 404, 'Question not found.');
-  const exam = db.prepare('SELECT * FROM exams WHERE id = ?').get(row.exam_id);
+  const exam = (await db.prepare('SELECT * FROM exams WHERE id = ?').get(row.exam_id));
   const { error, clean } = validateQuestion(req.body || {}, exam, row);
   if(error) return fail(res, 400, error);
 
   const oldBytes = row.image_data ? row.image_data.length : 0;
   const targets = (req.body || {}).applyToCopies
-    ? db.prepare('SELECT * FROM questions WHERE exam_id = ? AND active = 1 AND lower(trim(text)) = ? AND COALESCE(length(image_data), 0) = ?')
-        .all(row.exam_id, row.text.trim().toLowerCase(), oldBytes)
+    ? (await db.prepare('SELECT * FROM questions WHERE exam_id = ? AND active = 1 AND lower(trim(text)) = ? AND COALESCE(length(image_data), 0) = ?')
+        .all(row.exam_id, row.text.trim().toLowerCase(), oldBytes))
     : [row];
   const targetIds = targets.map(t => t.id);
   const newKey = clean.text.toLowerCase();
   const newBytes = clean.image ? clean.image.buf.length : 0;
   for(const t of targets){
-    const clash = db.prepare('SELECT id FROM questions WHERE exam_id = ? AND set_number = ? AND active = 1 AND lower(trim(text)) = ? AND COALESCE(length(image_data), 0) = ?')
-      .all(row.exam_id, t.set_number, newKey, newBytes).find(r => !targetIds.includes(r.id));
+    const clash = (await db.prepare('SELECT id FROM questions WHERE exam_id = ? AND set_number = ? AND active = 1 AND lower(trim(text)) = ? AND COALESCE(length(image_data), 0) = ?')
+      .all(row.exam_id, t.set_number, newKey, newBytes)).find(r => !targetIds.includes(r.id));
     if(clash) return fail(res, 400, `Set ${t.set_number} already contains a question with this exact text.`);
   }
-  db.transaction(() => {
+  await db.transaction(async () => {
     const up = db.prepare('UPDATE questions SET text = ?, option_a = ?, option_b = ?, option_c = ?, option_d = ?, correct_index = ?, section = ?, image_mime = ?, image_data = ?, explanation = ? WHERE id = ?');
     for(const t of targets){
-      up.run(clean.text, clean.options[0], clean.options[1], clean.options[2], clean.options[3], clean.correctIndex, clean.section,
+      await up.run(clean.text, clean.options[0], clean.options[1], clean.options[2], clean.options[3], clean.correctIndex, clean.section,
         clean.image ? clean.image.mime : null, clean.image ? clean.image.buf : null, clean.explanation, t.id);
     }
   })();
-  markAdminManaged(row.exam_id);
-  audit(req, 'question.edit', `#${id}${targets.length > 1 ? ` (+${targets.length - 1} copies)` : ''}`);
+  (await markAdminManaged(row.exam_id));
+  (await audit(req, 'question.edit', `#${id}${targets.length > 1 ? ` (+${targets.length - 1} copies)` : ''}`));
   res.json({ updated: targets.length });
 });
 
-router.delete('/questions/:id', (req, res) => {
+router.delete('/questions/:id', async (req, res) => {
   const id = toId(req.params.id);
-  const row = id && db.prepare('SELECT * FROM questions WHERE id = ? AND active = 1').get(id);
+  const row = id && (await db.prepare('SELECT * FROM questions WHERE id = ? AND active = 1').get(id));
   if(!row) return fail(res, 404, 'Question not found.');
   const everywhere = req.query.everywhere === '1';
   const targets = everywhere
-    ? db.prepare('SELECT id FROM questions WHERE exam_id = ? AND active = 1 AND lower(trim(text)) = ? AND COALESCE(length(image_data), 0) = ?')
-        .all(row.exam_id, row.text.trim().toLowerCase(), row.image_data ? row.image_data.length : 0)
+    ? (await db.prepare('SELECT id FROM questions WHERE exam_id = ? AND active = 1 AND lower(trim(text)) = ? AND COALESCE(length(image_data), 0) = ?')
+        .all(row.exam_id, row.text.trim().toLowerCase(), row.image_data ? row.image_data.length : 0))
     : [row];
   // "Deleted" questions are switched off, not erased, so results and in-progress attempts that used them keep working.
   const off = db.prepare('UPDATE questions SET active = 0 WHERE id = ?');
-  db.transaction(() => { for(const t of targets) off.run(t.id); })();
-  markAdminManaged(row.exam_id);
-  audit(req, 'question.delete', `#${id}${targets.length > 1 ? ` (+${targets.length - 1} copies)` : ''}`);
+  await db.transaction(async () => { for(const t of targets) await off.run(t.id); })();
+  (await markAdminManaged(row.exam_id));
+  (await audit(req, 'question.delete', `#${id}${targets.length > 1 ? ` (+${targets.length - 1} copies)` : ''}`));
   res.json({ removed: targets.length });
 });
 
-router.post('/exams/:id/import', (req, res) => {
+router.post('/exams/:id/import', async (req, res) => {
   const id = toId(req.params.id);
-  const exam = id && db.prepare('SELECT * FROM exams WHERE id = ?').get(id);
+  const exam = id && (await db.prepare('SELECT * FROM exams WHERE id = ?').get(id));
   if(!exam) return fail(res, 404, 'Certificate not found.');
   const b = req.body || {};
   if(typeof b.csv !== 'string' || !b.csv.trim()) return fail(res, 400, 'Paste or upload some CSV first.');
@@ -427,10 +429,10 @@ router.post('/exams/:id/import', (req, res) => {
     return fail(res, 400, `Choose where to put them: "spread" evenly, or a set from 1 to ${SET_COUNT}.`);
   }
 
-  const counts = setCountsFor(id);
+  const counts = (await setCountsFor(id));
   const before = counts.slice();
   const seen = Array.from({ length: SET_COUNT + 1 }, () => new Set());
-  for(const r of db.prepare('SELECT set_number, lower(trim(text)) AS k FROM questions WHERE exam_id = ? AND active = 1 AND image_data IS NULL').all(id)){
+  for(const r of (await db.prepare('SELECT set_number, lower(trim(text)) AS k FROM questions WHERE exam_id = ? AND active = 1 AND image_data IS NULL').all(id))){
     if(seen[r.set_number]) seen[r.set_number].add(r.k);
   }
 
@@ -458,9 +460,9 @@ router.post('/exams/:id/import', (req, res) => {
   if(rowErrors.length){
     return fail(res, 400, `${rowErrors.length} row(s) have problems, so nothing was imported. Fix them and try again.`, { rowErrors: rowErrors.slice(0, 50), totalErrors: rowErrors.length });
   }
-  db.transaction(() => { for(const p of planned) insertQuestion(id, p.setNumber, p.clean); })();
-  markAdminManaged(id);
-  audit(req, 'question.import', `${exam.slug}: ${planned.length} questions`);
+  await db.transaction(async () => { for(const p of planned) (await insertQuestion(id, p.setNumber, p.clean)); })();
+  (await markAdminManaged(id));
+  (await audit(req, 'question.import', `${exam.slug}: ${planned.length} questions`));
   res.json({ added: planned.length, perSet: counts.map((c, i) => c - before[i]) });
 });
 
@@ -475,28 +477,31 @@ function adminVia(u){
   if(adminEmailsActive() && adminEmailList().includes(String(u.email).toLowerCase())) via.push('ADMIN_EMAILS');
   return via;
 }
-function describeUser(u){
-  const paid = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount_paise), 0) AS total FROM enrollments WHERE user_id = ? AND status = 'paid' AND amount_paise > 0").get(u.id);
-  const att = db.prepare('SELECT COUNT(*) AS n FROM attempts WHERE user_id = ? AND finished_at IS NOT NULL').get(u.id);
+async function describeUser(u){
+  const paid = (await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount_paise), 0) AS total FROM enrollments WHERE user_id = ? AND status = 'paid' AND amount_paise > 0").get(u.id));
+  const att = (await db.prepare('SELECT COUNT(*) AS n FROM attempts WHERE user_id = ? AND finished_at IS NOT NULL').get(u.id));
+  const passPaid = (await db.prepare("SELECT COALESCE(SUM(amount_paise), 0) AS total FROM payments WHERE user_id = ? AND status = 'paid'").get(u.id));
+  const pass = await Access.activePass(u.id);
   return {
     id: u.id, name: u.name, email: u.email, mobile: u.mobile, username: u.username, createdAt: u.created_at,
     isAdmin: isAdminUser(u), adminVia: adminVia(u),
     accountType: Audience.isAudience(u.account_type) ? u.account_type : null,
-    paidEnrollments: paid.n, paidTotalInr: paid.total / 100, attempts: att.n,
+    paidEnrollments: paid.n, paidTotalInr: (paid.total + passPaid.total) / 100, attempts: att.n,
+    pass: pass ? { plan: pass.plan_code, name: pass.name, until: pass.until } : null,
     lastSeenAt: u.last_seen_at || null,
     activeNow: !!u.last_seen_at && Date.parse(u.last_seen_at.replace(' ', 'T') + 'Z') >= Date.now() - ACTIVE_WINDOW_MINUTES * 60000
   };
 }
-function loadUser(req, res){
+async function loadUser(req, res){
   const id = toId(req.params.id);
-  const u = id && db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  const u = id && (await db.prepare('SELECT * FROM users WHERE id = ?').get(id));
   if(!u){ fail(res, 404, 'User not found.'); return null; }
   return u;
 }
 function isSelf(req, u){ return u.id === req.adminUser.id; }
 
 // Checks the editable details. `current` is the existing user (for edits) or null (for new users).
-function validateUserFields(body, current){
+async function validateUserFields(body, current){
   const b = body || {};
   const fields = {};
   const values = {};
@@ -513,7 +518,7 @@ function validateUserFields(body, current){
     if(e) fields.email = e;
     else{
       const email = V.clean.email(b.email);
-      const other = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+      const other = (await db.prepare('SELECT id FROM users WHERE email = ?').get(email));
       if(other && (!current || other.id !== current.id)) fields.email = 'Another account already uses this email.';
       else values.email = email;
     }
@@ -523,7 +528,7 @@ function validateUserFields(body, current){
     if(e) fields.mobile = e;
     else{
       const mobile = V.clean.mobile(b.mobile);
-      const other = db.prepare('SELECT id FROM users WHERE mobile = ?').get(mobile);
+      const other = (await db.prepare('SELECT id FROM users WHERE mobile = ?').get(mobile));
       if(other && (!current || other.id !== current.id)) fields.mobile = 'Another account already uses this mobile number.';
       else values.mobile = mobile;
     }
@@ -535,7 +540,7 @@ function validateUserFields(body, current){
     if(e) fields.username = e;
     else{
       const uname = V.clean.username(b.username);
-      const other = db.prepare('SELECT id FROM users WHERE username = ?').get(uname);
+      const other = (await db.prepare('SELECT id FROM users WHERE username = ?').get(uname));
       if(other && (!current || other.id !== current.id)) fields.username = 'That username is already taken.';
       else values.username = uname;
     }
@@ -552,14 +557,14 @@ function validateUserFields(body, current){
   return { fields, values };
 }
 
-router.get('/users', (req, res) => {
+router.get('/users', async (req, res) => {
   const q = String(req.query.q || '').trim().toLowerCase().slice(0, 100);
   const PAGE = 25;
   let page = parseInt(req.query.page, 10); if(!Number.isInteger(page) || page < 1) page = 1;
   const conds = [], params = [];
   if(q){
     const like = '%' + q.replace(/[\\%_]/g, (m) => '\\' + m) + '%';
-    conds.push(`(lower(name) LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' OR username LIKE ? ESCAPE '\\' OR mobile LIKE ? ESCAPE '\\')`);
+    conds.push(`(name ILIKE ? ESCAPE '\\' OR email ILIKE ? ESCAPE '\\' OR username ILIKE ? ESCAPE '\\' OR mobile ILIKE ? ESCAPE '\\')`);
     params.push(like, like, like, like);
   }
   // ?type=student | professional | none (not chosen yet)
@@ -567,205 +572,266 @@ router.get('/users', (req, res) => {
   if(Audience.isAudience(type)){ conds.push('account_type = ?'); params.push(type); }
   else if(type === 'none') conds.push("(account_type IS NULL OR account_type NOT IN ('student', 'professional'))");
   const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
-  const total = db.prepare(`SELECT COUNT(*) AS n FROM users ${where}`).get(...params).n;
+  const total = (await db.prepare(`SELECT COUNT(*) AS n FROM users ${where}`).get(...params)).n;
   const pages = Math.max(1, Math.ceil(total / PAGE));
   if(page > pages) page = pages;
-  const rows = db.prepare(`SELECT * FROM users ${where} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...params, PAGE, (page - 1) * PAGE);
-  res.json({ users: rows.map(describeUser), total, page, pages, meId: req.adminUser.id });
+  const rows = (await db.prepare(`SELECT * FROM users ${where} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...params, PAGE, (page - 1) * PAGE));
+  res.json({ users: await Promise.all(rows.map(describeUser)), total, page, pages, meId: req.adminUser.id });
 });
 
-router.get('/users/:id', (req, res) => {
-  const u = loadUser(req, res); if(!u) return;
-  const enrollments = db.prepare(`
-    SELECT e.name AS exam, en.amount_paise, en.status, en.dev_mode, en.paid_at, en.gateway_payment_id
+router.get('/users/:id', async (req, res) => {
+  const u = (await loadUser(req, res)); if(!u) return;
+  const enrollments = (await db.prepare(`
+    SELECT e.name AS exam, en.amount_paise, en.status, en.dev_mode, en.paid_at, en.expires_at, en.gateway_payment_id
     FROM enrollments en JOIN exams e ON e.id = en.exam_id WHERE en.user_id = ? ORDER BY en.id DESC
-  `).all(u.id).map(r => ({ exam: r.exam, amountInr: r.amount_paise / 100, status: r.status, devMode: !!r.dev_mode, paidAt: r.paid_at, paymentId: r.gateway_payment_id }));
-  const attempts = db.prepare(`
+  `).all(u.id)).map(r => ({ exam: r.exam, amountInr: r.amount_paise / 100, status: r.status, devMode: !!r.dev_mode, paidAt: r.paid_at, expiresAt: r.expires_at || null, paymentId: r.gateway_payment_id }));
+  const passes = (await db.prepare(`
+    SELECT p.id, pl.name, p.starts_at, p.expires_at, p.status, pay.amount_paise, pay.gateway_payment_id, pay.dev_mode
+    FROM passes p JOIN plans pl ON pl.code = p.plan_code LEFT JOIN payments pay ON pay.id = p.payment_id
+    WHERE p.user_id = ? ORDER BY p.starts_at DESC
+  `).all(u.id)).map(r => ({ id: r.id, plan: r.name, startsAt: r.starts_at, expiresAt: r.expires_at, status: r.status,
+    amountInr: (r.amount_paise || 0) / 100, paymentId: r.gateway_payment_id || null, devMode: !!r.dev_mode }));
+  const attempts = (await db.prepare(`
     SELECT e.name AS exam, a.set_number, a.score_pct, a.passed, a.finished_at
     FROM attempts a JOIN exams e ON e.id = a.exam_id WHERE a.user_id = ? AND a.finished_at IS NOT NULL ORDER BY a.id DESC LIMIT 20
-  `).all(u.id).map(r => ({ exam: r.exam, set: r.set_number, scorePct: r.score_pct, passed: !!r.passed, finishedAt: r.finished_at }));
-  res.json({ user: describeUser(u), enrollments, attempts, isSelf: isSelf(req, u) });
+  `).all(u.id)).map(r => ({ exam: r.exam, set: r.set_number, scorePct: r.score_pct, passed: !!r.passed, finishedAt: r.finished_at }));
+  res.json({ user: (await describeUser(u)), enrollments, passes, attempts, isSelf: isSelf(req, u) });
 });
 
-router.post('/users', (req, res) => {
-  const { fields, values } = validateUserFields(req.body, null);
+router.post('/users', async (req, res) => {
+  const { fields, values } = (await validateUserFields(req.body, null));
   if(Object.keys(fields).length) return fail(res, 400, 'Please fix the highlighted fields.', { fields });
   const hash = bcrypt.hashSync(String(req.body.password), 10);
-  if(!values.username) values.username = autoUsername(values.email);
+  if(!values.username) values.username = await autoUsername(values.email);
   let info;
   try{
-    info = db.prepare('INSERT INTO users (name, email, mobile, username, password_hash, account_type) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(values.name, values.email, values.mobile, values.username, hash, values.account_type || null);
+    info = (await db.prepare('INSERT INTO users (name, email, mobile, username, password_hash, account_type) VALUES (?, ?, ?, ?, ?, ?) RETURNING id')
+      .run(values.name, values.email, values.mobile, values.username, hash, values.account_type || null));
   }catch(e){
     return fail(res, 409, 'That username or email is already registered.');
   }
-  audit(req, 'user.create', '@' + values.username);
-  res.status(201).json({ user: describeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid)) });
+  (await audit(req, 'user.create', '@' + values.username));
+  res.status(201).json({ user: (await describeUser((await db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid)))) });
 });
 
-router.put('/users/:id', (req, res) => {
-  const u = loadUser(req, res); if(!u) return;
-  const { fields, values } = validateUserFields(req.body, u);
+router.put('/users/:id', async (req, res) => {
+  const u = (await loadUser(req, res)); if(!u) return;
+  const { fields, values } = (await validateUserFields(req.body, u));
   if(Object.keys(fields).length) return fail(res, 400, 'Please fix the highlighted fields.', { fields });
   // Nothing changed: not an error, just report the user as-is.
-  if(!Object.keys(values).length) return res.json({ user: describeUser(u), adminChanged: false });
+  if(!Object.keys(values).length) return res.json({ user: (await describeUser(u)), adminChanged: false });
   const cols = Object.keys(values);
   try{
-    db.prepare(`UPDATE users SET ${cols.map(c => c + ' = ?').join(', ')} WHERE id = ?`).run(...cols.map(c => values[c]), u.id);
+    (await db.prepare(`UPDATE users SET ${cols.map(c => c + ' = ?').join(', ')} WHERE id = ?`).run(...cols.map(c => values[c]), u.id));
   }catch(e){
     return fail(res, 409, 'That username or email is already registered.');
   }
   const changed = cols.filter(c => String(values[c]) !== String(u[c]));
-  if(changed.length) audit(req, 'user.update', `@${u.username}: ${changed.join(', ')}`);
-  const fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(u.id);
+  if(changed.length) (await audit(req, 'user.update', `@${u.username}: ${changed.join(', ')}`));
+  const fresh = (await db.prepare('SELECT * FROM users WHERE id = ?').get(u.id));
   // Changing someone's email can change whether ADMIN_EMAILS applies to them, so report it.
-  res.json({ user: describeUser(fresh), adminChanged: isAdminUser(fresh) !== isAdminUser(u) });
+  res.json({ user: (await describeUser(fresh)), adminChanged: isAdminUser(fresh) !== isAdminUser(u) });
 });
 
-router.post('/users/:id/password', (req, res) => {
-  const u = loadUser(req, res); if(!u) return;
+router.post('/users/:id/password', async (req, res) => {
+  const u = (await loadUser(req, res)); if(!u) return;
   if(isSelf(req, u)) return fail(res, 400, 'To change your own password, sign out and use "Forgot password?" on the sign-in page.');
   const e = V.checkPassword((req.body || {}).password);
   if(e) return fail(res, 400, e, { fields: { password: e } });
-  db.prepare('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?').run(bcrypt.hashSync(String(req.body.password), 10), u.id);
-  audit(req, 'user.password', '@' + u.username);
+  (await db.prepare('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?').run(bcrypt.hashSync(String(req.body.password), 10), u.id));
+  (await audit(req, 'user.password', '@' + u.username));
   res.json({ ok: true });
 });
 
-router.post('/users/:id/signout', (req, res) => {
-  const u = loadUser(req, res); if(!u) return;
+router.post('/users/:id/signout', async (req, res) => {
+  const u = (await loadUser(req, res)); if(!u) return;
   if(isSelf(req, u)) return fail(res, 400, 'This would sign you out too. Use "Sign out" on the main site instead.');
-  db.prepare('UPDATE users SET token_version = token_version + 1, last_seen_at = NULL WHERE id = ?').run(u.id);
-  audit(req, 'user.signout', '@' + u.username);
+  (await db.prepare('UPDATE users SET token_version = token_version + 1, last_seen_at = NULL WHERE id = ?').run(u.id));
+  (await audit(req, 'user.signout', '@' + u.username));
   res.json({ ok: true });
 });
 
-router.post('/users/:id/admin', (req, res) => {
-  const u = loadUser(req, res); if(!u) return;
+router.post('/users/:id/admin', async (req, res) => {
+  const u = (await loadUser(req, res)); if(!u) return;
   const want = (req.body || {}).isAdmin;
   if(typeof want !== 'boolean') return fail(res, 400, 'Send { "isAdmin": true } or { "isAdmin": false }.');
   if(isSelf(req, u) && !want) return fail(res, 400, 'You can\'t remove your own admin access (you could lock everyone out). Ask another admin to do it.');
-  db.prepare('UPDATE users SET is_admin = ? WHERE id = ?').run(want ? 1 : 0, u.id);
-  audit(req, want ? 'admin.grant' : 'admin.revoke', '@' + u.username + ' via admin panel');
-  const fresh = describeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(u.id));
+  (await db.prepare('UPDATE users SET is_admin = ? WHERE id = ?').run(want ? 1 : 0, u.id));
+  (await audit(req, want ? 'admin.grant' : 'admin.revoke', '@' + u.username + ' via admin panel'));
+  const fresh = (await describeUser((await db.prepare('SELECT * FROM users WHERE id = ?').get(u.id))));
   res.json({ user: fresh, stillAdminViaSetting: !want && fresh.isAdmin });
 });
 
-router.delete('/users/:id', (req, res) => {
-  const u = loadUser(req, res); if(!u) return;
+router.delete('/users/:id', async (req, res) => {
+  const u = (await loadUser(req, res)); if(!u) return;
   if(isSelf(req, u)) return fail(res, 400, 'You can\'t delete your own account while signed in as it.');
   const confirm = String((req.body || {}).confirmUsername || '').trim().toLowerCase();
   if(confirm !== u.username) return fail(res, 400, 'Type the username exactly to confirm deletion.');
-  const d = describeUser(u);
+  const d = (await describeUser(u));
   // Cascades to their login codes, enrollments, attempts and answers. Their open logins stop
   // working immediately, because the account no longer exists.
-  db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
-  audit(req, 'user.delete', `@${u.username} (${u.email}), ${d.paidEnrollments} paid enrolments, ${d.attempts} attempts`);
+  (await db.prepare('DELETE FROM users WHERE id = ?').run(u.id));
+  (await audit(req, 'user.delete', `@${u.username} (${u.email}), ${d.paidEnrollments} paid enrolments, ${d.attempts} attempts`));
   res.json({ deleted: true, stillInAdminEmails: d.adminVia.includes('ADMIN_EMAILS') });
 });
 
 // ---------------------------------------------------------------- site settings
 
-router.get('/settings', (req, res) => {
-  res.json({ settings: settings.getForAdmin() });
+router.get('/settings', async (req, res) => {
+  res.json({ settings: (await settings.getForAdmin()) });
 });
 
-router.put('/settings', (req, res) => {
+router.put('/settings', async (req, res) => {
   const { errors, clean } = settings.validate(req.body || {});
   if(Object.keys(errors).length) return fail(res, 400, 'Please fix the highlighted fields.', { fields: errors });
   if(!Object.keys(clean).length) return fail(res, 400, 'Nothing to save.');
-  settings.save(clean);
-  audit(req, 'settings.update', Object.keys(clean).join(', '));
-  res.json({ settings: settings.getForAdmin() });
+  (await settings.save(clean));
+  (await audit(req, 'settings.update', Object.keys(clean).join(', ')));
+  res.json({ settings: (await settings.getForAdmin()) });
 });
 
 // ---------------------------------------------------------------- About Us photos
 
-router.get('/photos', (req, res) => {
-  res.json({ photos: photos.list(), max: photos.MAX_PHOTOS });
+router.get('/photos', async (req, res) => {
+  res.json({ photos: (await photos.list()), max: photos.MAX_PHOTOS });
 });
 
-router.post('/photos', (req, res) => {
+router.post('/photos', async (req, res) => {
   const b = req.body || {};
-  const r = photos.add(b.image, b.caption);
+  const r = (await photos.add(b.image, b.caption));
   if(r.errors) return fail(res, 400, Object.values(r.errors)[0], { fields: r.errors });
-  audit(req, 'photo.add', 'id ' + r.id);
-  res.json({ photos: photos.list(), max: photos.MAX_PHOTOS });
+  (await audit(req, 'photo.add', 'id ' + r.id));
+  res.json({ photos: (await photos.list()), max: photos.MAX_PHOTOS });
 });
 
-router.put('/photos/:id', (req, res) => {
+router.put('/photos/:id', async (req, res) => {
   const id = toId(req.params.id);
   if(!id) return fail(res, 404, 'Photo not found.');
-  const r = photos.setCaption(id, (req.body || {}).caption);
+  const r = (await photos.setCaption(id, (req.body || {}).caption));
   if(r.notFound) return fail(res, 404, 'Photo not found.');
   if(r.errors) return fail(res, 400, r.errors.caption, { fields: r.errors });
-  audit(req, 'photo.caption', 'id ' + id);
-  res.json({ photos: photos.list(), max: photos.MAX_PHOTOS });
+  (await audit(req, 'photo.caption', 'id ' + id));
+  res.json({ photos: (await photos.list()), max: photos.MAX_PHOTOS });
 });
 
-router.post('/photos/:id/move', (req, res) => {
+router.post('/photos/:id/move', async (req, res) => {
   const id = toId(req.params.id);
   const dir = Number((req.body || {}).dir);
   if(!id) return fail(res, 404, 'Photo not found.');
   if(dir !== -1 && dir !== 1) return fail(res, 400, 'dir must be -1 or 1.');
-  const r = photos.move(id, dir);
+  const r = (await photos.move(id, dir));
   if(r.notFound) return fail(res, 404, 'Photo not found.');
-  res.json({ photos: photos.list(), max: photos.MAX_PHOTOS });
+  res.json({ photos: (await photos.list()), max: photos.MAX_PHOTOS });
 });
 
-router.delete('/photos/:id', (req, res) => {
+router.delete('/photos/:id', async (req, res) => {
   const id = toId(req.params.id);
-  const r = id ? photos.remove(id) : { notFound: true };
+  const r = id ? (await photos.remove(id)) : { notFound: true };
   if(r.notFound) return fail(res, 404, 'Photo not found.');
-  audit(req, 'photo.delete', 'id ' + id);
-  res.json({ photos: photos.list(), max: photos.MAX_PHOTOS });
+  (await audit(req, 'photo.delete', 'id ' + id));
+  res.json({ photos: (await photos.list()), max: photos.MAX_PHOTOS });
 });
 
 // ---------------------------------------------------------------- ratings & reviews
 
-router.get('/reviews', (req, res) => {
-  res.json(reviews.listForAdmin(String(req.query.status || '')));
+router.get('/reviews', async (req, res) => {
+  res.json((await reviews.listForAdmin(String(req.query.status || ''))));
 });
 
-router.post('/reviews/:id/status', (req, res) => {
+router.post('/reviews/:id/status', async (req, res) => {
   const id = toId(req.params.id);
-  const r = id && reviews.getById(id);
+  const r = id && (await reviews.getById(id));
   if(!r) return fail(res, 404, 'Review not found.');
   const status = req.body && req.body.status;
   if(!reviews.STATUSES.includes(status)) return fail(res, 400, 'Status must be pending, approved or hidden.');
-  reviews.setStatus(id, status);
-  audit(req, 'review.' + status, `#${id} by @${r.username} (${r.rating}★)`);
-  res.json(reviews.listForAdmin(String(req.query.status || '')));
+  (await reviews.setStatus(id, status));
+  (await audit(req, 'review.' + status, `#${id} by @${r.username} (${r.rating}★)`));
+  res.json((await reviews.listForAdmin(String(req.query.status || ''))));
 });
 
-router.delete('/reviews/:id', (req, res) => {
+router.delete('/reviews/:id', async (req, res) => {
   const id = toId(req.params.id);
-  const r = id && reviews.getById(id);
+  const r = id && (await reviews.getById(id));
   if(!r) return fail(res, 404, 'Review not found.');
-  reviews.remove(id);
-  audit(req, 'review.delete', `#${id} by @${r.username} (${r.rating}★)`);
-  res.json(reviews.listForAdmin(String(req.query.status || '')));
+  (await reviews.remove(id));
+  (await audit(req, 'review.delete', `#${id} by @${r.username} (${r.rating}★)`));
+  res.json((await reviews.listForAdmin(String(req.query.status || ''))));
+});
+
+// ---------------------------------------------------------------- plans and payments
+
+router.get('/plans', async (req, res) => {
+  res.json({ plans: await Plans.all(), allFree: await settings.allFree() });
+});
+
+// Body: any of { price, comparePrice, days, active, name } (prices in rupees).
+router.put('/plans/:code', async (req, res) => {
+  const before = await Plans.get(req.params.code);
+  const r = await Plans.update(req.params.code, req.body || {});
+  if(r.notFound) return fail(res, 404, 'Plan not found.');
+  if(r.errors) return fail(res, 400, 'Please fix the highlighted fields.', { fields: r.errors });
+  const p = r.plan;
+  (await audit(req, 'plan.update', `${p.code}: ₹${before.pricePaise / 100} → ₹${p.pricePaise / 100}, ${p.days} days, ${p.active ? 'on sale' : 'off'}`));
+  res.json({ plans: await Plans.all() });
+});
+
+// The latest payments of every kind (passes, carts, single certificates), newest first.
+router.get('/payments', async (req, res) => {
+  const status = ['paid', 'created', 'failed'].includes(req.query.status) ? req.query.status : null;
+  const rows = await db.prepare(`
+    SELECT * FROM (
+      SELECT 'pass' AS kind, p.id, p.user_id, pl.name AS what, p.amount_paise, p.status, p.gateway_order_id, p.gateway_payment_id, p.dev_mode, p.created_at, p.paid_at
+        FROM payments p JOIN plans pl ON pl.code = p.plan_code
+      UNION ALL
+      SELECT 'cart', c.id, c.user_id, (SELECT COUNT(*) FROM cart_order_items i WHERE i.cart_order_id = c.id)::text || ' certificate(s)',
+             c.amount_paise, c.status, c.gateway_order_id, c.gateway_payment_id, c.dev_mode, c.created_at, c.paid_at
+        FROM cart_orders c
+      UNION ALL
+      SELECT 'exam', en.id, en.user_id, e.name, en.amount_paise, en.status, en.gateway_order_id, en.gateway_payment_id, en.dev_mode, en.created_at, en.paid_at
+        FROM enrollments en JOIN exams e ON e.id = en.exam_id
+        WHERE en.amount_paise > 0 AND en.gateway_order_id NOT LIKE '%#%'
+    ) x ${status ? 'WHERE x.status = ?' : ''}
+    ORDER BY x.created_at DESC LIMIT 200`).all(...(status ? [status] : []));
+  const users = new Map();
+  for(const r of rows){
+    if(!users.has(r.user_id)) users.set(r.user_id, await db.prepare('SELECT id, name, email FROM users WHERE id = ?').get(r.user_id));
+  }
+  res.json({
+    payments: rows.map(r => {
+      const u = users.get(r.user_id);
+      return { kind: r.kind, id: r.id, user: u ? { id: u.id, name: u.name, email: u.email } : null, what: r.what,
+        amountInr: r.amount_paise / 100, status: r.status, orderId: r.gateway_order_id, paymentId: r.gateway_payment_id || null,
+        devMode: !!r.dev_mode, createdAt: r.created_at, paidAt: r.paid_at || null };
+    }),
+    webhook: {
+      configured: !!process.env.RAZORPAY_WEBHOOK_SECRET,
+      last: (await db.prepare('SELECT type, order_id, received_at, result FROM payment_events ORDER BY received_at DESC LIMIT 1').get()) || null
+    }
+  });
 });
 
 // ---------------------------------------------------------------- overview
 
-router.get('/overview', (req, res) => {
+router.get('/overview', async (req, res) => {
   const one = (sql) => db.prepare(sql).get();
-  const paid = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount_paise), 0) AS total FROM enrollments WHERE status = 'paid' AND amount_paise > 0");
+  const paid = await one("SELECT COUNT(*) AS n, COALESCE(SUM(amount_paise), 0) AS total FROM enrollments WHERE status = 'paid' AND amount_paise > 0");
+  const passPaid = await one("SELECT COUNT(*) AS n, COALESCE(SUM(amount_paise), 0) AS total FROM payments WHERE status = 'paid'");
   res.json({
     counts: {
-      users: one('SELECT COUNT(*) AS n FROM users').n,
-      activeUsers: countActiveUsers(),
-      examsLive: one('SELECT COUNT(*) AS n FROM exams WHERE active = 1').n,
-      examsHidden: one('SELECT COUNT(*) AS n FROM exams WHERE active = 0').n,
-      questions: one('SELECT COUNT(*) AS n FROM questions WHERE active = 1').n,
-      attemptsCompleted: one('SELECT COUNT(*) AS n FROM attempts WHERE finished_at IS NOT NULL').n,
+      users: (await one('SELECT COUNT(*) AS n FROM users')).n,
+      activeUsers: (await countActiveUsers()),
+      examsLive: (await one('SELECT COUNT(*) AS n FROM exams WHERE active = 1')).n,
+      examsHidden: (await one('SELECT COUNT(*) AS n FROM exams WHERE active = 0')).n,
+      questions: (await one('SELECT COUNT(*) AS n FROM questions WHERE active = 1')).n,
+      attemptsCompleted: (await one('SELECT COUNT(*) AS n FROM attempts WHERE finished_at IS NOT NULL')).n,
       paidEnrollments: paid.n,
-      revenueInr: paid.total / 100,
-      reviewsPending: one("SELECT COUNT(*) AS n FROM reviews WHERE status = 'pending'").n
+      passesSold: passPaid.n,
+      passesActive: (await one("SELECT COUNT(DISTINCT user_id) AS n FROM passes WHERE status = 'active' AND starts_at <= now() AND expires_at > now()")).n,
+      revenueInr: (paid.total + passPaid.total) / 100,
+      reviewsPending: (await one("SELECT COUNT(*) AS n FROM reviews WHERE status = 'pending'")).n
     },
     activeWindowMinutes: ACTIVE_WINDOW_MINUTES,
-    recentActivity: db.prepare('SELECT username, action, detail, created_at FROM admin_audit ORDER BY id DESC LIMIT 20').all()
+    recentActivity: (await db.prepare('SELECT username, action, detail, created_at FROM admin_audit ORDER BY id DESC LIMIT 20').all())
   });
 });
 

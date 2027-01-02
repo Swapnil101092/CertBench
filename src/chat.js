@@ -11,14 +11,7 @@ const db = require('./db');
 const settings = require('./settings');
 const Marking = require('./marking');
 
-db.exec(`
-CREATE TABLE IF NOT EXISTS chat_usage (
-  day TEXT NOT NULL,              -- YYYY-MM-DD in India time
-  who TEXT NOT NULL,              -- salted hash of the visitor ID or IP address, or 'site' for the total
-  count INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (day, who)
-);
-`);
+// Table: chat_usage (prisma/schema.prisma): AI answers per day, per visitor / IP hash and 'site'.
 
 const MODEL = process.env.CHAT_MODEL || 'claude-haiku-5-5';
 const SITE_DAILY_MAX = Math.max(1, Number(process.env.CHAT_SITE_DAILY_MAX) || 1500);   // AI answers per day, whole site
@@ -36,45 +29,45 @@ function todayIST(now = Date.now()){
 const hash = (s) => crypto.createHash('sha256').update(SALT + ':' + s).digest('hex').slice(0, 32);
 
 const getCount = db.prepare('SELECT count FROM chat_usage WHERE day = ? AND who = ?');
-const bump = db.prepare('INSERT INTO chat_usage (day, who, count) VALUES (?, ?, 1) ON CONFLICT(day, who) DO UPDATE SET count = count + 1');
+const bump = db.prepare('INSERT INTO chat_usage (day, who, count) VALUES (?, ?, 1) ON CONFLICT(day, who) DO UPDATE SET count = chat_usage.count + 1');
 const prune = db.prepare('DELETE FROM chat_usage WHERE day < ? AND who <> ?');   // keeps the daily site totals
 let lastPruned = '';
 
-function used(day, who){ const r = getCount.get(day, who); return r ? r.count : 0; }
+async function used(day, who){ const r = await getCount.get(day, who); return r ? r.count : 0; }
 
 // How many AI answers this visitor has left today, and whether the IP / site totals still allow one.
-function allowance(visitorId, ip){
+async function allowance(visitorId, ip){
   const day = todayIST();
-  const limit = settings.chatDailyLimit();
-  const mine = used(day, 'v:' + hash(visitorId));
-  const ipUsed = used(day, 'ip:' + hash(ip || ''));
-  const site = used(day, 'site');
+  const limit = await settings.chatDailyLimit();
+  const mine = await used(day, 'v:' + hash(visitorId));
+  const ipUsed = await used(day, 'ip:' + hash(ip || ''));
+  const site = await used(day, 'site');
   const left = Math.max(0, limit - mine);
   return { day, limit, left, ok: left > 0 && ipUsed < limit * IP_MULTIPLIER && site < SITE_DAILY_MAX };
 }
-function recordUse(day, visitorId, ip){
-  db.transaction(() => {
-    bump.run(day, 'v:' + hash(visitorId));
-    bump.run(day, 'ip:' + hash(ip || ''));
-    bump.run(day, 'site');
+async function recordUse(day, visitorId, ip){
+  await db.transaction(async () => {
+    await bump.run(day, 'v:' + hash(visitorId));
+    await bump.run(day, 'ip:' + hash(ip || ''));
+    await bump.run(day, 'site');
   })();
   if(lastPruned !== day){
     // Keep only today's per-visitor rows (nothing personal is kept); the site totals stay for the admin panel.
-    prune.run(day, 'site');
+    await prune.run(day, 'site');
     lastPruned = day;
   }
 }
-function aiAnswersToday(){ return used(todayIST(), 'site'); }
+function aiAnswersToday(){ return used(todayIST(), 'site'); }   // a promise
 
 // ---------------------------------------------------------------- what the helper knows
-function examList(){
-  const exams = db.prepare(`
+async function examList(){
+  const exams = (await db.prepare(`
     SELECT e.slug, e.name, e.duration_minutes, e.pass_pct, e.audience, e.marking, e.price_inr_paise,
-           (SELECT COALESCE(MAX(c), 0) FROM (SELECT COUNT(*) AS c FROM questions WHERE exam_id = e.id AND active = 1 GROUP BY set_number)) AS per_set,
+           (SELECT COALESCE(MAX(c), 0) FROM (SELECT COUNT(*) AS c FROM questions WHERE exam_id = e.id AND active = 1 GROUP BY set_number) s) AS per_set,
            (SELECT COUNT(DISTINCT set_number) FROM questions WHERE exam_id = e.id AND active = 1) AS sets
     FROM exams e WHERE e.active = 1 ORDER BY e.id
-  `).all();
-  const allFree = settings.allFree();
+  `).all());
+  const allFree = await settings.allFree();
   return exams.map(e => ({ ...e, marking: Marking.parse(e.marking), price: allFree ? 0 : e.price_inr_paise }));
 }
 
@@ -86,23 +79,23 @@ function examLine(e){
   return `- ${e.name} [${who}]: ${e.sets} practice sets of ${e.per_set} questions, ${e.duration_minutes} min per set, ${m}, ${rupees(e.price)}`;
 }
 
-function siteFacts(){
-  const pub = settings.getPublic();
-  const allFree = settings.allFree();
+async function siteFacts(){
+  const pub = await settings.getPublic();
+  const allFree = await settings.allFree();
   const contact = pub.contact && pub.contact.enabled ? [pub.contact.email && 'email ' + pub.contact.email, pub.contact.phone && 'phone ' + pub.contact.phone].filter(Boolean).join(', ') : '';
   return { allFree, setsOpen: pub.allSetsOpen, contact };
 }
 
-function systemPrompt(){
-  const exams = examList();
-  const f = siteFacts();
+async function systemPrompt(){
+  const exams = await examList();
+  const f = await siteFacts();
   return [
     'You are "CertBench Helper", the chat assistant on the CertBench website (certbench-production.up.railway.app).',
     'CertBench offers timed mock exams: IT certification practice (AWS, Azure, Google Cloud, Kubernetes and more) for IT Professionals, and entrance exam practice (VITEEE) for Students. Every question is an original practice question, not real exam content. CertBench is independent and not affiliated with Microsoft, AWS, Google, the CNCF or VIT.',
     '',
     'How the site works:',
     '- Sign up with name, email, mobile and a password, and choose an account type: Student (entrance exams) or IT Professional (certifications). Each type sees its own exams. Sign in with email and password only. "Forgot password" on the sign-in page sends a reset code by email.',
-    f.allFree ? '- Right now every exam on CertBench is free.' : '- Some exams are paid. Add exams to the cart and pay once with Razorpay (UPI, cards, net banking). Free exams start straight away.',
+    f.allFree ? '- Right now every exam on CertBench is free.' : '- Paid exams: buy one certificate (pay per test, valid for a set number of days) or a pass (quarterly, half-yearly or yearly) for unlimited tests on every certificate for your account type. Pay once with Razorpay (UPI, cards, net banking); nothing renews by itself. Prices are in the Pricing section of the home page. Free exams start straight away.',
     f.setsOpen ? '- Every practice set of every exam is open from the start.' : '- Practice sets open in order: pass Set 1 to unlock Set 2, and so on (some exams open all sets).',
     '- Each set is timed. You can skip questions, mark them, jump around with the question palette and review before submitting. When time runs out, the set is submitted automatically.',
     '- Results show the score, pass or fail, and every question with the correct answer; many questions have an explanation ("Why"). History shows past attempts. Scores can be shared on WhatsApp, LinkedIn or X.',
@@ -124,8 +117,8 @@ function systemPrompt(){
 }
 
 // ---------------------------------------------------------------- free FAQ answers
-function faqEntries(){
-  const f = siteFacts();
+async function faqEntries(){
+  const f = await siteFacts();
   return [
     { keys: ['sign up', 'signup', 'register', 'create account', 'new account', 'join', 'account type', 'student or', 'professional'],
       answer: 'Tap "Sign up" at the top of the home page. Enter your name, email, mobile and a password, then pick Student (entrance exams like VITEEE) or IT Professional (IT certifications). Confirm the code we email you and you are in.' },
@@ -164,8 +157,8 @@ function faqEntries(){
   ];
 }
 
-function examsAnswer(){
-  const exams = examList();
+async function examsAnswer(){
+  const exams = await examList();
   const it = exams.filter(e => e.audience !== 'student');
   const st = exams.filter(e => e.audience === 'student');
   const sample = it.slice(0, 6).map(e => e.name).join(', ');
@@ -181,16 +174,16 @@ const SUGGESTIONS = ['Which exams do you have?', 'Is it free?', 'How does scorin
 function normalize(s){ return ' ' + String(s).toLowerCase().replace(/[^a-z0-9₹'\s]/g, ' ').replace(/\s+/g, ' ') + ' '; }
 
 // The best FAQ answer for a message: the entry with the most matching keywords (whole words / phrases).
-function faqAnswer(message){
+async function faqAnswer(message){
   const text = normalize(message);
   let best = null, bestScore = 0;
-  for(const entry of faqEntries()){
+  for(const entry of await faqEntries()){
     let score = 0;
     for(const k of entry.keys){ if(text.includes(normalize(k))) score += k.includes(' ') ? 2 : 1; }
     if(score > bestScore){ best = entry; bestScore = score; }
   }
   if(!best) return FAQ_FALLBACK;
-  return typeof best.answer === 'function' ? best.answer() : best.answer;
+  return typeof best.answer === 'function' ? await best.answer() : best.answer;
 }
 
 // ---------------------------------------------------------------- the AI call
@@ -209,7 +202,7 @@ async function aiAnswer(history){
     max_tokens: 400,
     thinking: { type: 'disabled' },
     output_config: { effort: 'low' },
-    system: systemPrompt(),
+    system: await systemPrompt(),
     messages: history
   });
   if(response.stop_reason === 'refusal') return null;
@@ -243,15 +236,15 @@ async function answer(input, { ip }){
   const clean = cleanHistory(input);
   if(clean.error) return { error: clean.error };
   const visitorId = typeof input.visitorId === 'string' && ID_RE.test(input.visitorId) ? input.visitorId : 'ip-' + (ip || '');
-  const faq = (note) => ({ reply: faqAnswer(clean.message), mode: 'faq', note: note || null, suggestions: SUGGESTIONS });
+  const faq = async (note) => ({ reply: await faqAnswer(clean.message), mode: 'faq', note: note || null, suggestions: SUGGESTIONS });
 
   if(!aiConfigured()) return faq();
-  const a = allowance(visitorId, ip);
-  if(!a.ok) return { ...faq('You have used today\'s AI answers, so this one is from our quick help. The AI helper is back tomorrow.'), left: 0 };
+  const a = await allowance(visitorId, ip);
+  if(!a.ok) return { ...(await faq('You have used today\'s AI answers, so this one is from our quick help. The AI helper is back tomorrow.')), left: 0 };
   try{
     const reply = await aiAnswer(clean.messages);
     if(!reply) return faq();
-    recordUse(a.day, visitorId, ip);
+    await recordUse(a.day, visitorId, ip);
     return { reply, mode: 'ai', left: a.left - 1 };
   }catch(err){
     console.error('[CHAT] AI answer failed, using the FAQ instead:', err && (err.status || '') , err && err.message);

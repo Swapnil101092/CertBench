@@ -9,7 +9,7 @@ test.before(async () => {
   srv = await startServer();
   const a = validUser({ username: 'aud_admin' });
   await srv.signUp(a);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', a.username);
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', a.username);
   admin = await login(a);
 });
 test.after(() => srv && srv.stop());
@@ -46,7 +46,7 @@ test('audience: sign-up stores the type; each type only sees its own certificate
 
 test('audience: the other type’s exam cannot be opened, started, bought or checked out', async () => {
   const s = await account('student');
-  srv.sql("UPDATE exams SET price_inr_paise = 0 WHERE slug = 'k8s'");
+  await srv.sql("UPDATE exams SET price_inr_paise = 0 WHERE slug = 'k8s'");
   for(const [path, body] of [['/exams/k8s/sets'], ['/exams/k8s/start', { setNumber: 1 }]]){
     const r = await srv.api(path, { method: body ? 'POST' : 'GET', token: s.token, body });
     assert.equal(r.status, 403, path);
@@ -72,7 +72,7 @@ test('audience: not chosen yet = sees everything; choosing (or switching) narrow
 
 test('audience: an exam already paid for stays open after switching type', async () => {
   const p = await account('professional');
-  srv.sql("UPDATE exams SET price_inr_paise = 0 WHERE slug = 'devops'");
+  await srv.sql("UPDATE exams SET price_inr_paise = 0 WHERE slug = 'devops'");
   assert.equal((await srv.api('/payments/enroll', { method: 'POST', token: p.token, body: { examSlug: 'devops' } })).status, 200);
   await srv.api('/auth/account-type', { method: 'PUT', token: p.token, body: { accountType: 'student' } });
   const list = await slugs(p.token);
@@ -81,7 +81,7 @@ test('audience: an exam already paid for stays open after switching type', async
 });
 
 test('audience: admins see every certificate, set who a certificate is for, and filter users by type', async () => {
-  srv.sql("UPDATE users SET account_type = 'student' WHERE username = 'aud_admin'");
+  await srv.sql("UPDATE users SET account_type = 'student' WHERE username = 'aud_admin'");
   const list = await slugs(admin);
   assert.ok(list.includes('viteee') && list.includes('azure'));
 

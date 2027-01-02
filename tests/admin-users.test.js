@@ -8,7 +8,7 @@ test.before(async () => {
   srv = await startServer();
   const a = validUser({ username: 'boss_user' });
   await srv.signUp(a);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', 'boss_user');
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', 'boss_user');
   const l = await srv.api('/auth/login', { method: 'POST', body: { email: a.email, password: a.password } });
   token = l.data.token;
 });
@@ -32,7 +32,7 @@ test('admin create user: no username needed, one is made from the email and they
   assert.equal(l.status, 200);
 });
 test('admin edit: legacy account with digits in username can still be edited', async () => {
-  const info = srv.sql("INSERT INTO users (name, email, mobile, username, password_hash) VALUES ('Old Timer', 'old@example.com', '9876501234', 'olduser99', 'x')");
+  const info = await srv.sql("INSERT INTO users (name, email, mobile, username, password_hash) VALUES ('Old Timer', 'old@example.com', '9876501234', 'olduser99', 'x') RETURNING id");
   const id = Number(info.lastInsertRowid);
   const r = await srv.api('/admin/users/' + id, { method: 'PUT', token, body: { name: 'Old Timer Two', email: 'old@example.com', mobile: '9876501234', username: 'olduser99' } });
   assert.equal(r.status, 200, JSON.stringify(r.data));

@@ -12,7 +12,7 @@ test.before(async () => {
   srv = await startServer();
   const a = validUser({ username: 'boss_user' });
   await srv.signUp(a);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', 'boss_user');
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', 'boss_user');
   adminToken = await login(a);
 });
 test.after(() => srv && srv.stop());
@@ -33,7 +33,7 @@ test('active users: counts signed-in requests in the last 15 minutes only', asyn
   const list = await srv.api('/admin/users?q=student_one', { token: adminToken });
   assert.equal(list.data.users[0].activeNow, true);
 
-  srv.sql("UPDATE users SET last_seen_at = datetime('now', '-16 minutes') WHERE username = 'student_one'");
+  await srv.sql("UPDATE users SET last_seen_at = now() - interval '16 minutes' WHERE username = 'student_one'");
   r = await srv.api('/admin/overview', { token: adminToken });
   assert.equal(r.data.counts.activeUsers, 1, 'idle for 16 minutes is no longer active');
 });
