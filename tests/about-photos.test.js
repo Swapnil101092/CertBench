@@ -16,7 +16,7 @@ const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
 test.before(async () => {
   srv = await startServer();
   admin = await signUp({ username: 'photo_boss' });
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', 'photo_boss');
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', 'photo_boss');
   user = await signUp();
 });
 test.after(() => srv && srv.stop());

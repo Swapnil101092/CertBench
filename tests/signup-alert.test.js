@@ -8,7 +8,7 @@ test.before(async () => {
   srv = await startServer();
   admin = validUser({ username: 'alert_admin' });
   await srv.signUp(admin);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', admin.username);
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', admin.username);
   token = (await srv.api('/auth/login', { method: 'POST', body: { email: admin.email, password: admin.password } })).data.token;
 });
 test.after(() => srv && srv.stop());
@@ -68,5 +68,5 @@ test('signup alert: goes to ADMIN_EMAILS and every admin account, once each', as
     assert.equal(sent.length, 2, s2.log());
     assert.ok(sent.some(l => l.includes('Owner@Example.com') || l.includes('owner@example.com')));
     assert.ok(sent.some(l => l.includes(other.email)));
-  } finally { s2.stop(); }
+  } finally { await s2.stop(); }
 });

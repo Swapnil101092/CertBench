@@ -1,241 +1,126 @@
-const path = require('path');
-const fs = require('fs');
-const { DatabaseSync } = require('node:sqlite');
+// Database access (PostgreSQL through Prisma).
+//
+// The tables are defined in prisma/schema.prisma and created by the migrations in prisma/migrations
+// (`npx prisma migrate deploy`), never from code.
+//
+// Most of the app talks to the database with plain SQL through a small helper that keeps the style the
+// app used with SQLite, except that every call now returns a promise:
+//
+//   const row  = await db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+//   const rows = await db.prepare('SELECT ...').all(a, b);
+//   const info = await db.prepare('INSERT ... RETURNING id').run(...);  // info.lastInsertRowid, info.changes
+//   await db.transaction(async () => { ...queries... })();
+//
+// `?` placeholders are turned into Postgres' $1, $2, ... Queries inside db.transaction() run in that
+// transaction automatically. Rows come back in the shapes the app has always used: counts as plain
+// numbers, times as 'YYYY-MM-DD HH:MM:SS' (UTC) text, and binary columns as Buffers.
+// New code can also use the Prisma client itself: db.client() (the current transaction's, if any) or db.prisma.
+require('dotenv').config();
+const { AsyncLocalStorage } = require('node:async_hooks');
+const { PrismaClient } = require('@prisma/client');
+const { PrismaPg } = require('@prisma/adapter-pg');
 
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'certbench.db');
-fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-
-const raw = new DatabaseSync(DB_PATH);
-raw.exec('PRAGMA journal_mode = WAL');
-raw.exec('PRAGMA foreign_keys = ON');
-
-raw.exec(`
-CREATE TABLE IF NOT EXISTS users (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL,
-  email TEXT NOT NULL,
-  mobile TEXT NOT NULL,
-  username TEXT NOT NULL UNIQUE,
-  password_hash TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE TABLE IF NOT EXISTS otps (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  purpose TEXT NOT NULL DEFAULT 'login', -- 'login' | 'password_reset'
-  code_hash TEXT NOT NULL,
-  expires_at TEXT NOT NULL,
-  consumed INTEGER NOT NULL DEFAULT 0,
-  attempts INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE TABLE IF NOT EXISTS exams (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  slug TEXT NOT NULL UNIQUE,
-  name TEXT NOT NULL,
-  description TEXT NOT NULL,
-  duration_minutes INTEGER NOT NULL,
-  pass_pct INTEGER NOT NULL,
-  color TEXT NOT NULL DEFAULT '#2dd4bf',
-  short_label TEXT NOT NULL DEFAULT 'EX',
-  price_inr_paise INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS questions (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  exam_id INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-  set_number INTEGER NOT NULL DEFAULT 1,
-  seq INTEGER NOT NULL,
-  text TEXT NOT NULL,
-  option_a TEXT NOT NULL,
-  option_b TEXT NOT NULL,
-  option_c TEXT NOT NULL,
-  option_d TEXT NOT NULL,
-  correct_index INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS attempts (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  exam_id INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-  set_number INTEGER NOT NULL DEFAULT 1,
-  started_at TEXT NOT NULL DEFAULT (datetime('now')),
-  finished_at TEXT,
-  correct_count INTEGER,
-  total_count INTEGER,
-  score_pct REAL,
-  passed INTEGER
-);
-
-CREATE TABLE IF NOT EXISTS attempt_answers (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  attempt_id INTEGER NOT NULL REFERENCES attempts(id) ON DELETE CASCADE,
-  question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
-  selected_index INTEGER,
-  is_correct INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS enrollments (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  exam_id INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-  amount_paise INTEGER NOT NULL,
-  gateway_order_id TEXT NOT NULL UNIQUE,
-  gateway_payment_id TEXT,
-  status TEXT NOT NULL DEFAULT 'created', -- created | paid | failed
-  dev_mode INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  paid_at TEXT
-);
-
-CREATE INDEX IF NOT EXISTS idx_questions_exam ON questions(exam_id);
-CREATE INDEX IF NOT EXISTS idx_attempts_user ON attempts(user_id);
-CREATE INDEX IF NOT EXISTS idx_otps_user ON otps(user_id);
-CREATE INDEX IF NOT EXISTS idx_enrollments_user ON enrollments(user_id);
-CREATE INDEX IF NOT EXISTS idx_enrollments_exam ON enrollments(exam_id);
-`);
-
-// Lightweight migration for databases created before pricing was added —
-// SQLite has no "ADD COLUMN IF NOT EXISTS", so we try and swallow the
-// "duplicate column" error if it's already there.
-try{ raw.exec('ALTER TABLE exams ADD COLUMN price_inr_paise INTEGER NOT NULL DEFAULT 0'); }catch(e){}
-try{ raw.exec('ALTER TABLE questions ADD COLUMN set_number INTEGER NOT NULL DEFAULT 1'); }catch(e){}
-try{ raw.exec('ALTER TABLE attempts ADD COLUMN set_number INTEGER NOT NULL DEFAULT 1'); }catch(e){}
-try{ raw.exec("ALTER TABLE otps ADD COLUMN purpose TEXT NOT NULL DEFAULT 'login'"); }catch(e){}
-try{ raw.exec('CREATE INDEX IF NOT EXISTS idx_questions_exam_set ON questions(exam_id, set_number)'); }catch(e){}
-// ---- Admin panel support (safe on existing databases: each step is skipped if already applied) ----
-try{ raw.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0'); }catch(e){}
-// Bumped to sign a user out everywhere (password reset, deleted by an admin, "sign out all devices").
-try{ raw.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0'); }catch(e){}
-// exams.active: 0 = hidden from students (draft or archived), data is kept.
-// exams.source: 'seed' = loaded from the built-in list, 'admin' = created/edited in the admin panel
-// (so `npm run seed` will never overwrite it).
-try{ raw.exec('ALTER TABLE exams ADD COLUMN active INTEGER NOT NULL DEFAULT 1'); }catch(e){}
-try{ raw.exec("ALTER TABLE exams ADD COLUMN source TEXT NOT NULL DEFAULT 'seed'"); }catch(e){}
-// questions.active: 0 = removed by an admin. The row is kept so past results and
-// in-progress attempts that used it still work.
-try{ raw.exec('ALTER TABLE questions ADD COLUMN active INTEGER NOT NULL DEFAULT 1'); }catch(e){}
-// users.last_seen_at: when this person last used the site while signed in (UTC). Logins are JWTs with
-// no server-side session, so the admin panel's "active now" count is based on this.
-try{ raw.exec('ALTER TABLE users ADD COLUMN last_seen_at TEXT'); }catch(e){}
-try{ raw.exec('CREATE INDEX IF NOT EXISTS idx_users_last_seen ON users(last_seen_at)'); }catch(e){}
-// exams.sections: JSON list of { name, questions, minutes } for exams split into timed sections
-// (e.g. VITEEE). NULL = one timer for the whole set. questions.section names the section a question
-// belongs to; questions.image_* hold an optional picture shown with the question.
-try{ raw.exec('ALTER TABLE exams ADD COLUMN sections TEXT'); }catch(e){}
-try{ raw.exec('ALTER TABLE questions ADD COLUMN section TEXT'); }catch(e){}
-try{ raw.exec('ALTER TABLE questions ADD COLUMN image_mime TEXT'); }catch(e){}
-try{ raw.exec('ALTER TABLE questions ADD COLUMN image_data BLOB'); }catch(e){}
-// questions.explanation: why the correct answer is right, shown on the results page. NULL = none yet
-// (built-in explanations fill these in on start); '' = none, and an admin cleared it on purpose.
-try{ raw.exec('ALTER TABLE questions ADD COLUMN explanation TEXT'); }catch(e){}
-// users.account_type: 'student' | 'professional' (NULL = not chosen yet; they're asked on next sign-in).
-// exams.audience: who the certificate is for. When the column is first added, entrance exams
-// (VITEEE and JEE subjects) become Students' and everything else IT Professionals'.
-try{ raw.exec('ALTER TABLE users ADD COLUMN account_type TEXT'); }catch(e){}
-// exams.marking: JSON marking scheme ({ correct, wrong, unanswered } marks), NULL = percentage correct.
-// When the column is first added, VITEEE gets its real scheme (+4 / -1 / 0).
-// attempts.marking keeps the scheme an attempt was graded with; attempts.marks / max_marks its marks.
-try{
-  raw.exec('ALTER TABLE exams ADD COLUMN marking TEXT');
-  raw.exec(`UPDATE exams SET marking = '{"correct":4,"wrong":-1,"unanswered":0}' WHERE slug = 'viteee'`);
-}catch(e){}
-try{ raw.exec('ALTER TABLE attempts ADD COLUMN marking TEXT'); }catch(e){}
-// exams.sets_unlocked: 1 = every practice set is open from the start; 0 = pass Set N to unlock Set N+1.
-try{ raw.exec('ALTER TABLE exams ADD COLUMN sets_unlocked INTEGER NOT NULL DEFAULT 0'); }catch(e){}
-try{ raw.exec('ALTER TABLE attempts ADD COLUMN marks INTEGER'); }catch(e){}
-try{ raw.exec('ALTER TABLE attempts ADD COLUMN max_marks INTEGER'); }catch(e){}
-try{
-  raw.exec("ALTER TABLE exams ADD COLUMN audience TEXT NOT NULL DEFAULT 'professional'");
-  raw.exec("UPDATE exams SET audience = 'student' WHERE slug = 'viteee' OR short_label IN ('VIT', 'PHY', 'CHEM', 'MATH')");
-}catch(e){}
-
-raw.exec(`
--- Which questions an attempt was actually served, so grading stays correct even if an
--- admin adds/removes questions while the person is mid-exam.
-CREATE TABLE IF NOT EXISTS attempt_questions (
-  attempt_id INTEGER NOT NULL REFERENCES attempts(id) ON DELETE CASCADE,
-  question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
-  PRIMARY KEY (attempt_id, question_id)
-);
-CREATE TABLE IF NOT EXISTS settings (
-  name TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS admin_audit (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER,
-  username TEXT,
-  action TEXT NOT NULL,
-  detail TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-`);
-try{ raw.exec('CREATE INDEX IF NOT EXISTS idx_questions_active ON questions(exam_id, set_number, active)'); }catch(e){}
-
-// Ratings & reviews of CertBench. One review per user (editing it replaces it).
-// status: 'pending' (waiting for an admin) | 'approved' (can show on the home page) | 'hidden'.
-raw.exec(`
-CREATE TABLE IF NOT EXISTS reviews (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
-  rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
-  comment TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending',
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_reviews_status ON reviews(status, rating);
-`);
-
-// Photos for the "About Us" section of the home page (uploaded in the admin panel).
-raw.exec(`
-CREATE TABLE IF NOT EXISTS about_photos (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  mime TEXT NOT NULL,
-  data BLOB NOT NULL,
-  caption TEXT NOT NULL DEFAULT '',
-  sort_order INTEGER NOT NULL DEFAULT 0,
-  version INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-`);
-
-try{ raw.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)'); }catch(e){
-  console.warn('Could not add a unique index on users.email (likely pre-existing duplicate emails in the database) — new registrations are still checked at the application level, but consider cleaning up duplicates.');
+// Connected on first use, so modules can be loaded (e.g. by unit tests) without a database.
+let prismaClient = null;
+function getPrisma(){
+  if(!prismaClient){
+    const url = process.env.DATABASE_URL;
+    if(!url) throw new Error('DATABASE_URL is not set. Point it at a PostgreSQL database (see README), e.g. postgresql://user:pass@localhost:5432/certbench');
+    prismaClient = new PrismaClient({ adapter: new PrismaPg({ connectionString: url, max: Number(process.env.DB_POOL_SIZE) || 10 }) });
+  }
+  return prismaClient;
 }
 
-// Lookups by mobile number (registration rejects a number that is already in use).
-try{ raw.exec('CREATE INDEX IF NOT EXISTS idx_users_mobile ON users(mobile)'); }catch(e){}
+// The transaction the current request is inside (if any).
+const txStore = new AsyncLocalStorage();
+function client(){ return txStore.getStore() || getPrisma(); }
 
-// Thin wrapper so the rest of the app can keep using the same
-// db.prepare(...).run/get/all(...) and db.transaction(fn) style regardless
-// of which underlying SQLite driver is in use.
-const statementCache = new Map();
+// Turns `?` placeholders into $1, $2, ... (skipping any inside quoted text).
+const sqlCache = new Map();
+function toPg(sql){
+  let out = sqlCache.get(sql);
+  if(out !== undefined) return out;
+  let n = 0, quote = null;
+  out = '';
+  for(const ch of sql){
+    if(quote){ if(ch === quote) quote = null; out += ch; continue; }
+    if(ch === "'" || ch === '"'){ quote = ch; out += ch; continue; }
+    out += ch === '?' ? '$' + (++n) : ch;
+  }
+  sqlCache.set(sql, out);
+  return out;
+}
+
+function pad(n){ return String(n).padStart(2, '0'); }
+// Same text format SQLite's datetime('now') produced, which the site and the admin panel expect.
+function formatTime(d){
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+}
+// Reads a time from the database (the text above, or ISO) as milliseconds since 1970.
+function parseTime(s){
+  if(s instanceof Date) return s.getTime();
+  const t = String(s);
+  return Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(t) ? t : t.replace(' ', 'T') + 'Z');
+}
+function fromDb(v){
+  if(v === null || v === undefined) return v;
+  if(typeof v === 'bigint') return Number(v);
+  if(v instanceof Date) return formatTime(v);
+  if(v instanceof Uint8Array) return Buffer.from(v.buffer, v.byteOffset, v.byteLength);
+  if(typeof v === 'object' && typeof v.toNumber === 'function') return v.toNumber();   // numeric (Decimal)
+  return v;
+}
+function normalizeRow(row){
+  const out = {};
+  for(const k of Object.keys(row)) out[k] = fromDb(row[k]);
+  return out;
+}
+function toDb(v){
+  if(v === undefined) return null;
+  // Binary values inside an array (e.g. unnest(?::bytea[])) go as Postgres hex text: '\x89504e...'.
+  if(Array.isArray(v)) return v.map(x => (Buffer.isBuffer(x) || x instanceof Uint8Array) ? '\\x' + Buffer.from(x).toString('hex') : toDb(x));
+  if(typeof v === 'boolean') return v ? 1 : 0;
+  if(typeof v === 'bigint') return Number(v);
+  return v;
+}
+
+async function all(sql, params){
+  const rows = await client().$queryRawUnsafe(toPg(sql), ...params.map(toDb));
+  return rows.map(normalizeRow);
+}
+
 function prepare(sql){
-  let stmt = statementCache.get(sql);
-  if(!stmt){ stmt = raw.prepare(sql); statementCache.set(sql, stmt); }
-  return stmt;
-}
-
-function transaction(fn){
-  return function(...args){
-    raw.exec('BEGIN');
-    try{
-      const result = fn(...args);
-      raw.exec('COMMIT');
-      return result;
-    }catch(err){
-      raw.exec('ROLLBACK');
-      throw err;
+  const returns = /\bRETURNING\b/i.test(sql);
+  return {
+    all: (...params) => all(sql, params),
+    get: async (...params) => (await all(sql, params))[0],
+    // { changes, lastInsertRowid }. lastInsertRowid needs `RETURNING id` in the INSERT.
+    run: async (...params) => {
+      if(returns){
+        const rows = await all(sql, params);
+        return { changes: rows.length, lastInsertRowid: rows[0] ? rows[0].id : undefined, rows };
+      }
+      const changes = await client().$executeRawUnsafe(toPg(sql), ...params.map(toDb));
+      return { changes: Number(changes) };
     }
   };
 }
 
+// db.transaction(async (...args) => { ... })(...args): everything inside commits together or not at all.
+function transaction(fn){
+  return function(...args){
+    if(txStore.getStore()) return fn(...args);            // already inside one: just join it
+    return getPrisma().$transaction(tx => txStore.run(tx, () => fn(...args)), { maxWait: 10000, timeout: 30000 });
+  };
+}
+
+// A usable id from the URL: a whole number that fits the database's id columns.
+function validId(n){ return Number.isInteger(n) && n > 0 && n <= 2147483647; }
+
+async function exec(sql){ await client().$executeRawUnsafe(sql); }
+
 module.exports = {
-  prepare,
-  exec: (sql) => raw.exec(sql),
-  transaction
+  prepare, exec, transaction, client, formatTime, parseTime, validId,
+  get prisma(){ return getPrisma(); },
+  disconnect: () => (prismaClient ? prismaClient.$disconnect() : Promise.resolve())
 };

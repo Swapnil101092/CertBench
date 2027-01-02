@@ -9,7 +9,7 @@ const { startServer, validUser } = require('../helpers');
 let srv, browser;
 test.before(async () => {
   srv = await startServer();
-  srv.sql("UPDATE exams SET price_inr_paise = 0 WHERE slug IN ('aws', 'viteee')");
+  await srv.sql("UPDATE exams SET price_inr_paise = 0 WHERE slug IN ('aws', 'viteee')");
   const candidates = [process.env.CHROMIUM_PATH, '/opt/pw-browsers/chromium-1194/chrome-linux/chrome'].filter(Boolean);
   const executablePath = candidates.find(p => fs.existsSync(p));
   browser = await chromium.launch(executablePath ? { executablePath } : {});

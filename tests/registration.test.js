@@ -93,7 +93,7 @@ test('verification: too many wrong codes ends the sign-up', async () => {
 
 test('verification: expired codes are refused', async () => {
   const s1 = await srv.api('/auth/register', { method: 'POST', body: validUser() });
-  srv.sql('UPDATE pending_registrations SET expires_at = ? WHERE id = ?', Date.now() - 1000, s1.data.registrationId);
+  await srv.sql('UPDATE pending_registrations SET expires_at = ? WHERE id = ?', Date.now() - 1000, s1.data.registrationId);
   const r = await srv.api('/auth/register/verify', { method: 'POST', body: { registrationId: s1.data.registrationId, emailCode: s1.data.devEmailOtp, mobileCode: s1.data.devMobileOtp } });
   assert.equal(r.status, 400);
   assert.match(r.data.error, /expired/i);
@@ -105,7 +105,7 @@ test('verification: resend waits 30s, issues a new code and the old one stops wo
   const tooSoon = await srv.api('/auth/register/resend', { method: 'POST', body: { registrationId: id, channel: 'mobile' } });
   assert.equal(tooSoon.status, 429);
   assert.ok(tooSoon.data.retryInSeconds > 0);
-  srv.sql('UPDATE pending_registrations SET last_mobile_sent_at = 0, last_email_sent_at = 0 WHERE id = ?', id);
+  await srv.sql('UPDATE pending_registrations SET last_mobile_sent_at = 0, last_email_sent_at = 0 WHERE id = ?', id);
   const again = await srv.api('/auth/register/resend', { method: 'POST', body: { registrationId: id, channel: 'mobile' } });
   assert.equal(again.status, 200);
   assert.match(again.data.devMobileOtp, /^\d{6}$/);

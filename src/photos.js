@@ -28,16 +28,16 @@ function shape(r){
   return { id: r.id, caption: r.caption, mime: r.mime, bytes: r.bytes, createdAt: r.created_at, url: '/api/settings/photos/' + r.id + '?v=' + r.version };
 }
 
-function list(){
-  return db.prepare('SELECT id, caption, mime, length(data) AS bytes, created_at, version FROM about_photos ORDER BY sort_order, id').all().map(shape);
+async function list(){
+  return (await db.prepare('SELECT id, caption, mime, length(data) AS bytes, created_at, version FROM about_photos ORDER BY sort_order, id').all()).map(shape);
 }
 
-function get(id){
-  return db.prepare('SELECT id, mime, data, version FROM about_photos WHERE id = ?').get(id);
+async function get(id){
+  return (await db.prepare('SELECT id, mime, data, version FROM about_photos WHERE id = ?').get(id));
 }
 
 // image: a data URL ("data:image/jpeg;base64,...") or plain base64.
-function add(image, caption){
+async function add(image, caption){
   const errors = {};
   const cap = cleanCaption(caption);
   if(cap.error) errors.caption = cap.error;
@@ -54,35 +54,35 @@ function add(image, caption){
     }
   }
   if(Object.keys(errors).length) return { errors };
-  const count = db.prepare('SELECT COUNT(*) AS n FROM about_photos').get().n;
+  const count = (await db.prepare('SELECT COUNT(*) AS n FROM about_photos').get()).n;
   if(count >= MAX_PHOTOS) return { errors: { image: 'You can have up to ' + MAX_PHOTOS + ' photos. Delete one first.' } };
-  const next = db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM about_photos').get().n;
-  const r = db.prepare('INSERT INTO about_photos (mime, data, caption, sort_order) VALUES (?, ?, ?, ?)').run(mime, buf, cap.value, next);
+  const next = (await db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM about_photos').get()).n;
+  const r = (await db.prepare('INSERT INTO about_photos (mime, data, caption, sort_order) VALUES (?, ?, ?, ?) RETURNING id').run(mime, buf, cap.value, next));
   return { id: Number(r.lastInsertRowid) };
 }
 
-function setCaption(id, caption){
+async function setCaption(id, caption){
   const cap = cleanCaption(caption);
   if(cap.error) return { errors: { caption: cap.error } };
-  const r = db.prepare('UPDATE about_photos SET caption = ?, version = version + 1 WHERE id = ?').run(cap.value, id);
+  const r = (await db.prepare('UPDATE about_photos SET caption = ?, version = version + 1 WHERE id = ?').run(cap.value, id));
   return r.changes ? {} : { notFound: true };
 }
 
 // dir: -1 = earlier, +1 = later
-function move(id, dir){
-  const rows = db.prepare('SELECT id FROM about_photos ORDER BY sort_order, id').all().map(r => r.id);
+async function move(id, dir){
+  const rows = (await db.prepare('SELECT id FROM about_photos ORDER BY sort_order, id').all()).map(r => r.id);
   const i = rows.indexOf(id);
   if(i < 0) return { notFound: true };
   const j = i + (dir < 0 ? -1 : 1);
   if(j < 0 || j >= rows.length) return {};
   [rows[i], rows[j]] = [rows[j], rows[i]];
   const up = db.prepare('UPDATE about_photos SET sort_order = ? WHERE id = ?');
-  db.transaction(() => rows.forEach((pid, k) => up.run(k + 1, pid)))();
+  await db.transaction(async () => { for(const [k, pid] of rows.entries()) await up.run(k + 1, pid); })();
   return {};
 }
 
-function remove(id){
-  const r = db.prepare('DELETE FROM about_photos WHERE id = ?').run(id);
+async function remove(id){
+  const r = (await db.prepare('DELETE FROM about_photos WHERE id = ?').run(id));
   return r.changes ? {} : { notFound: true };
 }
 

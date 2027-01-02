@@ -16,16 +16,16 @@ function forSlug(slug){
 // Fills in built-in explanations for questions that have none yet (explanation IS NULL), matched by
 // exam slug and question text. Runs on every start, so a database seeded before an exam's explanations
 // existed gets them too. An explanation written or cleared in the admin panel is never replaced.
-function backfill(){
+async function backfill(){
   if(!fs.existsSync(DIR)) return 0;
   const examId = db.prepare('SELECT id FROM exams WHERE slug = ?');
   const fill = db.prepare('UPDATE questions SET explanation = ? WHERE exam_id = ? AND text = ? AND explanation IS NULL');
   let filled = 0;
-  db.transaction(() => {
+  await db.transaction(async () => {
     for(const file of fs.readdirSync(DIR).filter(f => f.endsWith('.json'))){
-      const exam = examId.get(path.basename(file, '.json'));
+      const exam = await examId.get(path.basename(file, '.json'));
       if(!exam) continue;
-      for(const [text, why] of forSlug(path.basename(file, '.json'))) filled += Number(fill.run(why, exam.id, text).changes);
+      for(const [text, why] of forSlug(path.basename(file, '.json'))) filled += Number((await fill.run(why, exam.id, text)).changes);
     }
   })();
   return filled;

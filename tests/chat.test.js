@@ -47,7 +47,7 @@ test('chat: without a key, answers come from the free FAQ', async () => {
     r = await srv.api('/chat', { method: 'POST', body: { message: 'zzzz qqq' } });
     assert.match(r.data.reply, /I can help with/);
     assert.ok(Array.isArray(r.data.suggestions));
-  } finally { srv.stop(); }
+  } finally { await srv.stop(); }
 });
 
 test('chat: rejects empty or very long questions', async () => {
@@ -57,7 +57,7 @@ test('chat: rejects empty or very long questions', async () => {
       const r = await srv.api('/chat', { method: 'POST', body });
       assert.equal(r.status, 400);
     }
-  } finally { srv.stop(); }
+  } finally { await srv.stop(); }
 });
 
 test('chat: with a key, Claude answers with the exam list, within the daily limit; failures fall back to the FAQ', async () => {
@@ -66,7 +66,7 @@ test('chat: with a key, Claude answers with the exam list, within the daily limi
   try{
     const a = validUser({ username: 'chat_admin' });
     await srv.signUp(a);
-    srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', a.username);
+    await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', a.username);
     const admin = (await srv.api('/auth/login', { method: 'POST', body: { email: a.email, password: a.password } })).data.token;
 
     assert.deepEqual((await srv.api('/settings/public')).data.chat, { enabled: true, ai: true });
@@ -118,5 +118,5 @@ test('chat: with a key, Claude answers with the exam list, within the daily limi
     await srv.api('/admin/settings', { method: 'PUT', token: admin, body: { chatEnabled: false } });
     assert.deepEqual((await srv.api('/settings/public')).data.chat, { enabled: false, ai: false });
     assert.equal((await srv.api('/chat', { method: 'POST', body: { message: 'Hi', visitorId: vid(5) } })).status, 403);
-  } finally { srv.stop(); fake.close(); }
+  } finally { await srv.stop(); fake.close(); }
 });

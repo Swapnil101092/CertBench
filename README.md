@@ -4,9 +4,9 @@ A real, full-stack IT certification mock-exam platform:
 
 - **Frontend** — vanilla JS single-page app (`/public`), no build step.
 - **Backend** — Node.js + Express (`server.js`, `/src`).
-- **Database** — SQLite, using Node's **built-in** `node:sqlite` module. No separate database
-  server, and no native module compilation — this avoids the common Windows/Mac "needs
-  build tools" error that packages like `better-sqlite3` run into.
+- **Database** — PostgreSQL, through **Prisma** (`prisma/schema.prisma` defines every table;
+  changes go through migrations in `prisma/migrations`). The app's queries are plain SQL run
+  through a small helper in `src/db.js`; new code can use the Prisma client directly.
 - **Auth** — registration, bcrypt-hashed passwords, email one-time-code login, JWT sessions.
 - **Grading** — done entirely server-side. Correct answers are never sent to the browser
   until after you submit, and each user can only see their own results.
@@ -15,12 +15,10 @@ This is not a demo shell — it's the real thing, tested end-to-end (registratio
 verification with both wrong and correct codes, a full 30-question timed exam, server-side
 scoring, and cross-user data isolation) before being handed to you.
 
-> **Requires Node.js 22.5 or newer** (for the built-in SQLite support). Check with
-> `node --version`. If you're on an older version, download the current LTS from
-> https://nodejs.org and reinstall.
->
-> You'll see a one-line `ExperimentalWarning: SQLite is an experimental feature` when the
-> server starts — that's expected and harmless, not an error.
+> **Requires Node.js 22.18 or newer** and a **PostgreSQL** database (version 14 or newer).
+> Locally, the quickest way to get one is Docker:
+> `docker run -d --name certbench-pg -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:18`
+> (or install PostgreSQL from https://www.postgresql.org/download/).
 
 ## 1. Run it locally first
 
@@ -28,8 +26,18 @@ scoring, and cross-user data isolation) before being handed to you.
 npm install
 cp .env.example .env
 node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"   # paste into .env as JWT_SECRET
-npm run seed        # loads the built-in exams (optional: the server also does this on first start)
-npm start            # http://localhost:3000
+# set DATABASE_URL in .env, e.g. postgresql://postgres:postgres@localhost:5432/certbench
+createdb certbench   # or: docker exec certbench-pg createdb -U postgres certbench
+npm start            # applies any new migrations, loads the built-in exams on first start: http://localhost:3000
+```
+
+**Changing the database structure:** edit `prisma/schema.prisma`, then run
+`npm run db:migrate -- --name what-changed`. That writes a new migration into `prisma/migrations`
+(commit it) and applies it to your local database. `npm start` (and every deploy) applies pending
+migrations with `prisma migrate deploy` before the server starts. Never change tables by hand on the
+live database.
+
+```bash
 ```
 
 Leave `EMAIL_USER` / `EMAIL_PASS` blank in `.env` for now. Without them, the login OTP is
@@ -130,7 +138,10 @@ feedback, so change both together.
     npm test          # API regression suite (registration, sign-in/OTP, password reset, admin users)
     npm run test:ui   # browser end-to-end tests of the registration form (Playwright, headless Chromium)
 
-Both start their own server on a throw-away database, so they never touch real data.
+Both need a PostgreSQL server (set `TEST_DATABASE_URL`, default
+`postgresql://postgres@127.0.0.1:5432/postgres`; the user must be allowed to create databases).
+They prepare a template database once, then every test server gets its own throw-away copy, so
+they never touch real data.
 `test:ui` needs a Chromium build: set `CHROMIUM_PATH`, or run `npx playwright install chromium`.
 
 ## 2e. Search, history, and password reset
@@ -277,23 +288,23 @@ from the website itself.
   one that already exists.
 - `npm run seed -- --update` refreshes the built-in certificates from `src/seed.js` and `src/banks/`, but still skips
   any certificate you have created or edited in the admin panel.
-- To start completely fresh, stop the server, delete the `data` folder, then run `npm run seed`.
+- To start completely fresh, drop and re-create the database, then run `npm start`.
   This erases all accounts, results and admin changes.
 
 ## 3. Put it on the actual internet
 
-The simplest path is a host that runs a persistent Node process with a writable disk (so the
-SQLite file survives restarts): **Railway** or **Render** both work. The persistent storage this
-needs may require a paid plan on some hosts, so check their current pricing. Without it, every
-redeploy starts from an empty database and all accounts and results are lost.
+You need a host that runs a Node process and a PostgreSQL database: **Railway** or **Render**
+both offer both. Keep the database on a plan with backups.
 
 ### Railway
 1. Push this folder to a new GitHub repo.
 2. On https://railway.app → New Project → Deploy from GitHub repo.
 3. In the service's Variables tab, add `JWT_SECRET`, and the `EMAIL_*` and `RAZORPAY_*`
    values from steps 2 and 2b.
-4. Railway auto-detects `npm start`. Add a **volume** mounted at `/app/data` so the database
-   persists across deploys (Settings → Volumes), and set `DB_PATH=/app/data/certbench.db`.
+4. Add a **PostgreSQL** service to the project (New → Database → PostgreSQL), then on the
+   CertBench service add the variable `DATABASE_URL=${{Postgres.DATABASE_URL}}`. Railway
+   auto-detects `npm start`, which applies migrations and starts the server.
+   Moving an existing SQLite site across: see `docs/postgres-cutover.md`.
 5. Deploy. On the very first start the server loads the built-in exams by itself (the log shows
    `[SETUP] Empty database: loading the built-in exams`). No seed command is needed.
    When a later release adds new built-in exams, the next start loads just those (the log shows
@@ -305,7 +316,7 @@ redeploy starts from an empty database and all accounts and results are lost.
 ### Render (equivalent alternative)
 1. https://render.com → New → Web Service → connect your repo.
 2. Build command: `npm install`. Start command: `npm start`.
-3. Add a **persistent disk** mounted at `/data`, set `DB_PATH=/data/certbench.db`.
+3. Create a Render PostgreSQL database and set `DATABASE_URL` to its internal URL.
 4. Add the same environment variables as above.
 5. Deploy. The built-in exams load automatically on the first start, as above.
 
@@ -320,8 +331,8 @@ certificates, questions and site text at `https://your-site/admin`.
 
 - **Change `JWT_SECRET`** to your own random value before going live — don't reuse the one
   generated during local testing.
-- **Back up `data/certbench.db` periodically** (or point `DB_PATH` at your host's persistent
-  volume/disk, as above) — it holds every registered user and every exam attempt.
+- **Back up the PostgreSQL database** (your host's backups, or `pg_dump`). It holds every
+  registered user and every exam attempt.
 - **Rate limiting** is already on for `/api/auth/*` (30 requests / 15 min / IP) to blunt
   brute-force login and OTP-guessing attempts; adjust in `server.js` if needed.
 - **Adding more exams**: use the admin panel (section 2i). The built-in list is the six exams in
@@ -329,9 +340,9 @@ certificates, questions and site text at `https://your-site/admin`.
   exam in `<slug>.json`, split into 5 sets of 30); adding one there loads it on the next start.
   Sectioned exams such as VITEEE live in `src/banks/sectioned/` (sections and timers in `index.js`,
   one question pool per section in `<slug>.json`).
-- **Switching to Postgres** later (e.g. if you outgrow SQLite) mainly means swapping
-  `src/db.js`'s `node:sqlite` calls for a Postgres client; the route files use plain SQL
-  and would need only minor syntax changes (`?` placeholders → `$1`, etc).
+- **Moving from the old SQLite database**: `scripts/migrate-sqlite-to-postgres.js` copies every
+  row into an empty, migrated Postgres database and checks the copy is identical; the server can
+  also do this once at start-up (`SQLITE_IMPORT_PATH`). Step by step: `docs/postgres-cutover.md`.
 
 ## API summary
 

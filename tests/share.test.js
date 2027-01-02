@@ -47,13 +47,13 @@ test('/exam/<slug> names the exam in its preview and title', async () => {
 });
 
 test('exam names are escaped, and unknown or hidden exams go to the home page', async () => {
-  srv.sql(`UPDATE exams SET name = 'K8s <b>"Pro"</b> & co' WHERE slug = 'k8s'`);
+  await srv.sql(`UPDATE exams SET name = 'K8s <b>"Pro"</b> & co' WHERE slug = 'k8s'`);
   const r = await page('/exam/k8s');
   assert.match(meta(r.html, 'og:title'), /^Free K8s &lt;b&gt;&quot;Pro&quot;&lt;\/b&gt; &amp; co mock test/);
   assert.doesNotMatch(r.html, /<b>"Pro"/);
 
   assert.equal((await page('/exam/no-such-exam')).location, '/');
-  srv.sql(`UPDATE exams SET active = 0 WHERE slug = 'gcp'`);
+  await srv.sql(`UPDATE exams SET active = 0 WHERE slug = 'gcp'`);
   assert.equal((await page('/exam/gcp')).location, '/');
   assert.equal((await page('/exam/%3Cscript%3E')).location, '/');
 });

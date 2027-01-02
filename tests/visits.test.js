@@ -25,7 +25,7 @@ test('visits: the same browser is counted once per day', async () => {
 });
 
 test('visits: earlier days add to the total but not to today', async () => {
-  srv.sql("INSERT INTO visit_daily (day, visitors) VALUES ('2020-01-01', 500)");
+  await srv.sql("INSERT INTO visit_daily (day, visitors) VALUES ('2020-01-01', 500)");
   const r = await srv.api('/visits');
   assert.deepEqual(r.data, { enabled: true, total: 502, today: 2 });
 });
@@ -41,7 +41,7 @@ test('visits: rejects missing or malformed ids', async () => {
 test('visits: admin can hide the counter; visits are still counted while hidden', async () => {
   const a = validUser({ username: 'visit_admin' });
   await srv.signUp(a);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', 'visit_admin');
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', 'visit_admin');
   const l = await srv.api('/auth/login', { method: 'POST', body: { email: a.email, password: a.password } });
   const token = l.data.token;
 

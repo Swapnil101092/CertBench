@@ -20,8 +20,8 @@ test('cart: add two paid certificates, see the total, pay once, both unlock', as
   const token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   const exams = (await srv.api('/exams', { token })).data.exams;
   const [a, b] = exams;
-  srv.sql('UPDATE exams SET price_inr_paise = 19900 WHERE slug = ?', a.slug);
-  srv.sql('UPDATE exams SET price_inr_paise = 29900 WHERE slug = ?', b.slug);
+  await srv.sql('UPDATE exams SET price_inr_paise = 19900 WHERE slug = ?', a.slug);
+  await srv.sql('UPDATE exams SET price_inr_paise = 29900 WHERE slug = ?', b.slug);
 
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await ctx.addInitScript(t => { try{ localStorage.setItem('certbench-token', t); }catch(e){} }, token);

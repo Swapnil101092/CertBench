@@ -52,7 +52,7 @@ test('home page, exam list and an exam with images load with no CSP violations',
 test('admin page loads with no CSP violations', async () => {
   const u = validUser();
   await srv.signUp(u);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
   const token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   const { ctx, page } = await watchedPage(token);
   await page.goto(srv.base + '/admin');
@@ -64,7 +64,7 @@ test('admin page loads with no CSP violations', async () => {
 test('admin image uploads work under the CSP (the browser previews and resizes them first)', async () => {
   const u = validUser();
   await srv.signUp(u);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
   const token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   const { ctx, page } = await watchedPage(token);
   await page.goto(srv.base + '/admin');

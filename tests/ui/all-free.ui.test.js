@@ -17,8 +17,8 @@ test.after(async () => { if(browser) await browser.close(); if(srv) srv.stop(); 
 test('admin certificates: the all-free switch turns on and off and keeps prices', async () => {
   const u = validUser();
   await srv.signUp(u);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
-  srv.sql("UPDATE exams SET price_inr_paise = 49900 WHERE slug = 'aws'");
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
+  await srv.sql("UPDATE exams SET price_inr_paise = 49900 WHERE slug = 'aws'");
   const token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await ctx.addInitScript(t => { try{ localStorage.setItem('certbench-token', t); }catch(e){} }, token);

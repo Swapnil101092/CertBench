@@ -3,7 +3,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
 const { startServer, validUser } = require('./helpers');
 const { META, BANKS } = require('../src/banks/sectioned');
 
@@ -17,12 +16,12 @@ test.before(async () => {
   srv = await startServer();
   const a = validUser({ username: 'vit_admin' });
   await srv.signUp(a);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', a.username);
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', a.username);
   admin = (await srv.api('/auth/login', { method: 'POST', body: { email: a.email, password: a.password } })).data.token;
   const s = validUser({ username: 'vit_student' });
   await srv.signUp(s);
   student = (await srv.api('/auth/login', { method: 'POST', body: { email: s.email, password: s.password } })).data.token;
-  srv.sql("UPDATE exams SET price_inr_paise = 0 WHERE slug = 'viteee'");   // skip payment in these tests
+  await srv.sql("UPDATE exams SET price_inr_paise = 0 WHERE slug = 'viteee'");   // skip payment in these tests
 });
 test.after(() => srv && srv.stop());
 
@@ -56,25 +55,25 @@ test('viteee bank: well-formed, unique questions in every pool, enough for two f
   assert.ok(META[0].short_label.length <= 4);
 });
 
-test('viteee: seeded as 5 sets of 100, section by section, 5 Aptitude + 5 English each', () => {
-  const db = new DatabaseSync(srv.dbPath);
-  try{
-    const exam = db.prepare("SELECT * FROM exams WHERE slug = 'viteee'").get();
+test('viteee: seeded as 5 sets of 100, section by section, 5 Aptitude + 5 English each', async () => {
+  const db = srv.db();
+  {
+    const exam = (await db.prepare("SELECT * FROM exams WHERE slug = 'viteee'").get());
     assert.ok(exam);
     assert.equal(exam.duration_minutes, 120);
     for(let set = 1; set <= 5; set++){
-      const rows = db.prepare('SELECT section, COUNT(*) AS n FROM questions WHERE exam_id = ? AND set_number = ? GROUP BY section').all(exam.id, set);
+      const rows = (await db.prepare('SELECT section, COUNT(*)::int AS n FROM questions WHERE exam_id = ? AND set_number = ? GROUP BY section').all(exam.id, set));
       assert.deepEqual(Object.fromEntries(rows.map(r => [r.section, r.n])), { Mathematics: 40, Physics: 25, Chemistry: 25, 'Aptitude & English': 10 }, 'set ' + set);
     }
     // Every set has 2 diagram questions in each of Maths, Physics and Chemistry, and 1 in Aptitude & English.
     for(let set = 1; set <= 5; set++){
-      const rows = db.prepare("SELECT section, COUNT(*) AS n FROM questions WHERE exam_id = ? AND set_number = ? AND image_mime = 'image/png' AND length(image_data) > 0 GROUP BY section").all(exam.id, set);
+      const rows = (await db.prepare("SELECT section, COUNT(*)::int AS n FROM questions WHERE exam_id = ? AND set_number = ? AND image_mime = 'image/png' AND length(image_data) > 0 GROUP BY section").all(exam.id, set));
       assert.deepEqual(Object.fromEntries(rows.map(r => [r.section, r.n])), { Mathematics: 2, Physics: 2, Chemistry: 2, 'Aptitude & English': 1 }, 'figures in set ' + set);
     }
     // Sets 1 and 2 share no questions.
-    const shared = db.prepare('SELECT COUNT(*) AS n FROM questions a JOIN questions b ON a.text = b.text WHERE a.exam_id = ? AND b.exam_id = ? AND a.set_number = 1 AND b.set_number = 2').get(exam.id, exam.id).n;
+    const shared = (await db.prepare('SELECT COUNT(*)::int AS n FROM questions a JOIN questions b ON a.text = b.text WHERE a.exam_id = ? AND b.exam_id = ? AND a.set_number = 1 AND b.set_number = 2').get(exam.id, exam.id)).n;
     assert.equal(shared, 0);
-  } finally { db.close(); }
+  }
 });
 
 test('viteee: start returns the sections in order with their timers, and questions grouped by section', async () => {
@@ -98,13 +97,13 @@ test('viteee: start returns the sections in order with their timers, and questio
   assert.ok(figures.every(q => q.image.startsWith('data:image/png;base64,')));
 
   // Answer every Physics question right (using the answer key from the database), submit, and check the breakdown.
-  const db = new DatabaseSync(srv.dbPath);
+  const db = srv.db();
   const answers = {};
-  try{
+  {
     for(const q of r.data.questions.filter(q => q.section === 'Physics')){
-      answers[q.id] = db.prepare('SELECT correct_index FROM questions WHERE id = ?').get(q.id).correct_index;
+      answers[q.id] = (await db.prepare('SELECT correct_index FROM questions WHERE id = ?').get(q.id)).correct_index;
     }
-  } finally { db.close(); }
+  }
   const sub = await srv.api(`/exams/attempts/${r.data.attemptId}/submit`, { method: 'POST', token: student, body: { answers } });
   assert.equal(sub.status, 200);
   assert.equal(sub.data.correctCount, 25);

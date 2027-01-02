@@ -8,7 +8,7 @@ test.before(async () => {
   srv = await startServer();
   const a = validUser({ username: 'contact_admin' });
   await srv.signUp(a);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', a.username);
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', a.username);
   token = (await srv.api('/auth/login', { method: 'POST', body: { email: a.email, password: a.password } })).data.token;
 });
 test.after(() => srv && srv.stop());

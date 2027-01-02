@@ -3,7 +3,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
 const { startServer } = require('./helpers');
 const { META } = require('../src/banks');
 const { META: SECTIONED } = require('../src/banks/sectioned');
@@ -41,45 +40,42 @@ test('banks: every exam has 150 well-formed, unique questions', () => {
 test('banks: a fresh database gets every exam as 5 sets of 30 with no repeats', async () => {
   const srv = await startServer();
   try{
-    const db = new DatabaseSync(srv.dbPath);
-    try{
-      for(const m of META){
-        const exam = db.prepare('SELECT id FROM exams WHERE slug = ?').get(m.slug);
-        assert.ok(exam, `${m.slug} was seeded`);
-        const sets = db.prepare('SELECT set_number, COUNT(*) AS n FROM questions WHERE exam_id = ? GROUP BY set_number ORDER BY set_number').all(exam.id);
-        assert.deepEqual(sets.map(s => [s.set_number, s.n]), [[1, 30], [2, 30], [3, 30], [4, 30], [5, 30]], m.slug);
-        const distinct = db.prepare('SELECT COUNT(DISTINCT text) AS n FROM questions WHERE exam_id = ?').get(exam.id).n;
-        assert.equal(distinct, 150, `${m.slug}: no question repeats across sets`);
-      }
-    } finally { db.close(); }
+    for(const m of META){
+      const [exam] = await srv.query('SELECT id FROM exams WHERE slug = ?', m.slug);
+      assert.ok(exam, `${m.slug} was seeded`);
+      const sets = await srv.query('SELECT set_number, COUNT(*)::int AS n FROM questions WHERE exam_id = ? GROUP BY set_number ORDER BY set_number', exam.id);
+      assert.deepEqual(sets.map(s => [s.set_number, s.n]), [[1, 30], [2, 30], [3, 30], [4, 30], [5, 30]], m.slug);
+      const [distinct] = await srv.query('SELECT COUNT(DISTINCT text)::int AS n FROM questions WHERE exam_id = ?', exam.id);
+      assert.equal(distinct.n, 150, `${m.slug}: no question repeats across sets`);
+    }
     const r = await srv.api('/exams');
     assert.equal(r.status, 200);
     const slugs = (r.data.exams || r.data).map(e => e.slug);
     for(const m of META) assert.ok(slugs.includes(m.slug), `${m.slug} is listed`);
-  } finally { srv.stop(); }
+  } finally { await srv.stop(); }
 });
 
 test('banks: an existing database gets new exams once, and deleted exams stay deleted', async () => {
   const ALL = META.concat(SECTIONED);
   const srv = await startServer();
   try{
-    const count = () => { const d = new DatabaseSync(srv.dbPath); try{ return d.prepare('SELECT slug FROM exams').all().map(r => r.slug); } finally { d.close(); } };
+    const count = async () => (await srv.query('SELECT slug FROM exams')).map(r => r.slug);
     // Make it look like a database from before src/banks existed, whose admin later deleted GCP.
-    srv.sql("DELETE FROM settings WHERE name = 'builtin_exams_offered'");
-    for(const m of ALL) srv.sql('DELETE FROM exams WHERE slug = ?', m.slug);
-    srv.sql("DELETE FROM exams WHERE slug = 'gcp'");
-    assert.equal(count().length, 5);
+    await srv.sql("DELETE FROM settings WHERE name = 'builtin_exams_offered'");
+    for(const m of ALL) await srv.sql('DELETE FROM exams WHERE slug = ?', m.slug);
+    await srv.sql("DELETE FROM exams WHERE slug = 'gcp'");
+    assert.equal((await count()).length, 5);
 
     await srv.restart();
-    let slugs = count();
+    let slugs = await count();
     for(const m of ALL) assert.ok(slugs.includes(m.slug), `${m.slug} added on the next start`);
     assert.ok(!slugs.includes('gcp'), 'an exam the admin deleted is not brought back');
 
     // Deleting one of the new exams afterwards also sticks.
-    srv.sql('DELETE FROM exams WHERE slug = ?', ALL[0].slug);
+    await srv.sql('DELETE FROM exams WHERE slug = ?', ALL[0].slug);
     await srv.restart();
-    slugs = count();
+    slugs = await count();
     assert.ok(!slugs.includes(ALL[0].slug));
     assert.equal(slugs.length, 5 + ALL.length - 1);
-  } finally { srv.stop(); }
+  } finally { await srv.stop(); }
 });

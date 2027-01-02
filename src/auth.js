@@ -44,31 +44,31 @@ function verifyToken(token){
 // A login is only valid while the account still exists and its session version hasn't changed.
 // Logins issued before session versions existed carry no "tv" and count as version 0, so an
 // upgrade doesn't sign anyone out.
-function sessionUser(payload){
+async function sessionUser(payload){
   if(!payload || payload.purpose !== 'session') return null;
-  const u = db.prepare('SELECT id, username, token_version FROM users WHERE id = ?').get(payload.sub);
+  const u = (await db.prepare('SELECT id, username, token_version FROM users WHERE id = ?').get(payload.sub));
   if(!u) return null;
   if((payload.tv || 0) !== (u.token_version || 0)) return null;
-  touchLastSeen(u.id);
+  await touchLastSeen(u.id);
   return u;
 }
 
 // Records that a signed-in user is using the site. Written at most once a minute per user, so busy
 // pages don't turn every request into a database write.
 const ACTIVE_WINDOW_MINUTES = 15;
-function touchLastSeen(userId){
-  db.prepare("UPDATE users SET last_seen_at = datetime('now') WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < datetime('now', '-60 seconds'))").run(userId);
+async function touchLastSeen(userId){
+  (await db.prepare("UPDATE users SET last_seen_at = now() WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < now() - interval '60 seconds')").run(userId));
 }
 // Signed-in users who made a request in the last ACTIVE_WINDOW_MINUTES.
-function countActiveUsers(){
-  return db.prepare("SELECT COUNT(*) AS n FROM users WHERE last_seen_at >= datetime('now', ?)").get('-' + ACTIVE_WINDOW_MINUTES + ' minutes').n;
+async function countActiveUsers(){
+  return (await db.prepare("SELECT COUNT(*) AS n FROM users WHERE last_seen_at >= now() - make_interval(mins => ?)").get(ACTIVE_WINDOW_MINUTES)).n;
 }
 
-function requireAuth(req, res, next){
+async function requireAuth(req, res, next){
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
   const payload = token ? verifyToken(token) : null;
-  const u = sessionUser(payload);
+  const u = await sessionUser(payload);
   if(!u){
     // "session_expired" tells the site to go straight to the sign-in screen.
     return res.status(401).json({ error: 'Your session has ended. Please sign in again.', code: 'session_expired' });
@@ -77,11 +77,11 @@ function requireAuth(req, res, next){
   req.userId = u.id;
   next();
 }
-function optionalAuth(req, res, next){
+async function optionalAuth(req, res, next){
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
   const payload = token ? verifyToken(token) : null;
-  const u = sessionUser(payload);
+  const u = await sessionUser(payload);
   if(u){ req.userId = u.id; renewSessionIfOld(payload, u, res); }          // an ended or deleted login is simply treated as "not signed in"
   next();
 }
@@ -110,15 +110,16 @@ function isAdminUser(u){
 
 // Admin-only routes. Checked against the database (and ADMIN_EMAILS) on EVERY request, not stored in
 // the login token, so removing someone's access takes effect immediately.
-function requireAdmin(req, res, next){
-  requireAuth(req, res, () => {
-    const u = db.prepare('SELECT id, username, email, email_verified, is_admin FROM users WHERE id = ?').get(req.userId);
-    if(!isAdminUser(u)){
-      return res.status(403).json({ error: 'Admin access required.' });
-    }
-    req.adminUser = { id: u.id, username: u.username };
-    next();
-  });
+async function requireAdmin(req, res, next){
+  let signedIn = false;
+  await requireAuth(req, res, () => { signedIn = true; });
+  if(!signedIn) return;                 // requireAuth has already answered (401)
+  const u = await db.prepare('SELECT id, username, email, email_verified, is_admin FROM users WHERE id = ?').get(req.userId);
+  if(!isAdminUser(u)){
+    return res.status(403).json({ error: 'Admin access required.' });
+  }
+  req.adminUser = { id: u.id, username: u.username };
+  next();
 }
 
 module.exports = { SESSION_TTL_SECONDS, SESSION_RENEW_AFTER_SECONDS, ACTIVE_WINDOW_MINUTES, countActiveUsers, signSessionToken, signResetToken, verifyToken, requireAuth, requireAdmin, optionalAuth, isAdminUser, adminEmailList, adminEmailsActive };

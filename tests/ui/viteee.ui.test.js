@@ -2,7 +2,6 @@
 // time runs out, shows question images, and reports a score per section.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 const { chromium } = require('playwright-core');
 const { startServer, validUser } = require('../helpers');
@@ -22,9 +21,9 @@ test('viteee: sections one at a time, timer moves on, image shown, per-section r
   const u = validUser({ accountType: 'student' });
   await srv.signUp(u);
   const token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
-  srv.sql("UPDATE exams SET price_inr_paise = 0 WHERE slug = 'viteee'");
+  await srv.sql("UPDATE exams SET price_inr_paise = 0 WHERE slug = 'viteee'");
   // Give the first Physics question of set 1 an image.
-  srv.sql(`UPDATE questions SET image_mime = 'image/png', image_data = ? WHERE id = (
+  await srv.sql(`UPDATE questions SET image_mime = 'image/png', image_data = ? WHERE id = (
     SELECT q.id FROM questions q JOIN exams e ON e.id = q.exam_id WHERE e.slug = 'viteee' AND q.set_number = 1 AND q.section = 'Physics' ORDER BY q.seq LIMIT 1)`,
     Buffer.from(PNG, 'base64'));
 
@@ -80,8 +79,8 @@ test('viteee: sections one at a time, timer moves on, image shown, per-section r
   assert.match(await page.textContent('.marks-line'), /^(4|−1) \/ 400 marks$/);
   assert.equal(await page.locator('.review-section-head').count(), 4);
   // The built-in bank has 7 diagram questions per set; the Physics one above may be one of them.
-  const withImage = new DatabaseSync(srv.dbPath).prepare(`SELECT COUNT(*) AS n FROM questions q JOIN exams e ON e.id = q.exam_id
-    WHERE e.slug = 'viteee' AND q.set_number = 1 AND q.image_data IS NOT NULL`).get().n;
+  const withImage = (await srv.query(`SELECT COUNT(*)::int AS n FROM questions q JOIN exams e ON e.id = q.exam_id
+    WHERE e.slug = 'viteee' AND q.set_number = 1 AND q.image_data IS NOT NULL`))[0].n;
   assert.ok(withImage === 7 || withImage === 8, String(withImage));
   assert.equal(await page.locator('.review-item img.q-image').count(), withImage);
   // Every answer explains why the correct answer is right; a missed one also shows which answer that was.

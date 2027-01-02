@@ -35,13 +35,13 @@ test('new learner sees a hint, not empty stats', async () => {
 });
 
 test('learner with attempts sees stats, continue card, My exams filter and per-exam progress', async () => {
-  srv.sql('UPDATE exams SET price_inr_paise = 0');   // as on the live site, where every certificate is free
+  await srv.sql('UPDATE exams SET price_inr_paise = 0');   // as on the live site, where every certificate is free
   for(const vp of [{ width: 1280, height: 1000, name: 'desktop' }, { width: 390, height: 844, name: 'phone' }]){
     const { ctx, page, userId } = await signedInPage({ width: vp.width, height: vp.height });
     const ins = "INSERT INTO attempts (user_id, exam_id, set_number, started_at, finished_at, correct_count, total_count, score_pct, passed) VALUES (?,(SELECT id FROM exams WHERE slug = ?),?,?,?,?,?,?,?)";
-    srv.sql(ins, userId, 'azure', 1, '2026-12-01 10:00:00', '2026-12-01 10:30:00', 24, 30, 80, 1);
-    srv.sql(ins, userId, 'aws', 1, '2026-12-02 10:00:00', '2026-12-02 10:30:00', 15, 30, 50, 0);
-    srv.sql(ins, userId, 'aws', 2, '2026-12-03 10:00:00', '2026-12-03 10:30:00', 23, 30, 77, 1);
+    await srv.sql(ins, userId, 'azure', 1, '2026-12-01 10:00:00', '2026-12-01 10:30:00', 24, 30, 80, 1);
+    await srv.sql(ins, userId, 'aws', 1, '2026-12-02 10:00:00', '2026-12-02 10:30:00', 15, 30, 50, 0);
+    await srv.sql(ins, userId, 'aws', 2, '2026-12-03 10:00:00', '2026-12-03 10:30:00', 23, 30, 77, 1);
 
     await page.goto(srv.base + '/');
     await page.waitForSelector('.my-progress-resume');

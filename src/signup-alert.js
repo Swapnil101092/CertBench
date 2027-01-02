@@ -35,11 +35,13 @@ function buildMessage(user, totalUsers, when){
 }
 
 // Fire and forget: called right after the account row is created.
-function notifyNewSignup(user){
-  let to;
-  try{ to = settings.signupAlertRecipients(); }catch(e){ console.error('[SIGNUP ALERT] could not read settings:', e.message); return Promise.resolve(); }
-  if(!to.length) return Promise.resolve();
-  const total = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+async function notifyNewSignup(user){
+  let to, total;
+  try{
+    to = await settings.signupAlertRecipients();
+    if(!to.length) return;
+    total = (await db.prepare('SELECT COUNT(*) AS n FROM users').get()).n;
+  }catch(e){ console.error('[SIGNUP ALERT] could not read settings:', e.message); return; }
   const msg = buildMessage(user, total, new Date());
   return Promise.all(to.map(addr => sendEmail(addr, msg.subject, msg.text, msg.html)
     .catch(err => console.error(`[SIGNUP ALERT] email to ${addr} failed:`, err.message))));

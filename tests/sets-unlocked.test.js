@@ -10,7 +10,7 @@ test.after(() => srv.stop());
 async function admin(){
   const u = validUser();
   await srv.signUp(u);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
   return (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
 }
 // The certificate as the admin form would send it back, with one change.

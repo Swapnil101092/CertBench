@@ -17,10 +17,10 @@ test.before(async () => {
   const exams = (await srv.api('/exams', { token })).data.exams;
   slugs = exams.map(e => e.slug);
   // Three paid exams (₹199, ₹299, ₹499) and one free one.
-  srv.sql('UPDATE exams SET price_inr_paise = 19900 WHERE slug = ?', slugs[0]);
-  srv.sql('UPDATE exams SET price_inr_paise = 29900 WHERE slug = ?', slugs[1]);
-  srv.sql('UPDATE exams SET price_inr_paise = 49900 WHERE slug = ?', slugs[2]);
-  srv.sql('UPDATE exams SET price_inr_paise = 0 WHERE slug = ?', slugs[3]);
+  await srv.sql('UPDATE exams SET price_inr_paise = 19900 WHERE slug = ?', slugs[0]);
+  await srv.sql('UPDATE exams SET price_inr_paise = 29900 WHERE slug = ?', slugs[1]);
+  await srv.sql('UPDATE exams SET price_inr_paise = 49900 WHERE slug = ?', slugs[2]);
+  await srv.sql('UPDATE exams SET price_inr_paise = 0 WHERE slug = ?', slugs[3]);
 });
 test.after(() => srv && srv.stop());
 
@@ -67,12 +67,10 @@ test('cart: a correctly signed Razorpay payment unlocks every exam in the order;
   const t2 = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   const uid = (await srv.api('/auth/me', { token: t2 })).data.user.id;
   // A pending order for two exams, as a live checkout would leave it.
-  const { DatabaseSync } = require('node:sqlite');
-  const d = new DatabaseSync(srv.dbPath);
-  const ids = [slugs[1], slugs[2]].map(s => d.prepare('SELECT id FROM exams WHERE slug = ?').get(s).id);
-  const order = d.prepare("INSERT INTO cart_orders (user_id, gateway_order_id, amount_paise) VALUES (?, 'order_live_1', 79800)").run(uid);
-  d.prepare('INSERT INTO cart_order_items (cart_order_id, exam_id, price_paise) VALUES (?, ?, 29900), (?, ?, 49900)').run(order.lastInsertRowid, ids[0], order.lastInsertRowid, ids[1]);
-  d.close();
+  const ids = [];
+  for(const s of [slugs[1], slugs[2]]) ids.push((await srv.query('SELECT id FROM exams WHERE slug = ?', s))[0].id);
+  const order = await srv.sql("INSERT INTO cart_orders (user_id, gateway_order_id, amount_paise) VALUES (?, 'order_live_1', 79800) RETURNING id", uid);
+  await srv.sql('INSERT INTO cart_order_items (cart_order_id, exam_id, price_paise) VALUES (?, ?, 29900), (?, ?, 49900)', order.lastInsertRowid, ids[0], order.lastInsertRowid, ids[1]);
 
   const forged = await srv.api('/payments/cart/verify', { method: 'POST', token: t2, body: { razorpay_order_id: 'order_live_1', razorpay_payment_id: 'pay_1', razorpay_signature: 'f'.repeat(64) } });
   assert.equal(forged.status, 400);

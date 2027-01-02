@@ -13,7 +13,7 @@ const burstLimiter = rateLimit({ windowMs: 60 * 1000, limit: 12, standardHeaders
 router.post('/', burstLimiter, async (req, res, next) => {
   try{
     res.set('Cache-Control', 'no-store');
-    if(!settings.chatEnabled()) return res.status(403).json({ error: 'The chat helper is switched off.' });
+    if(!(await settings.chatEnabled())) return res.status(403).json({ error: 'The chat helper is switched off.' });
     const out = await chat.answer(req.body || {}, { ip: req.ip });
     if(out.error) return res.status(400).json({ error: out.error });
     res.json(out);

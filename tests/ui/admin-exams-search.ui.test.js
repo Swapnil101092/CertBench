@@ -17,7 +17,7 @@ test.after(async () => { if(browser) await browser.close(); if(srv) srv.stop(); 
 test('admin certificates: search filters the list, shows a count, and an empty message', async () => {
   const u = validUser();
   await srv.signUp(u);
-  srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
+  await srv.sql('UPDATE users SET is_admin = 1 WHERE username = ?', u.username);
   const token = (await srv.api('/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })).data.token;
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await ctx.addInitScript(t => { try{ localStorage.setItem('certbench-token', t); }catch(e){} }, token);
